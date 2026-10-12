@@ -10,6 +10,9 @@ moemoe-avatar2d の知識ベース。
 ## 重要
 
 <!-- 全作業の前提になるページだけを載せる。例: - [references/foo.md](references/foo.md) — 1 行説明 -->
+- [references/video-generation-route.md](references/video-generation-route.md) — 動画生成は OpenRouter 経由。それで使えない手段と費用の目安
+- [research/avatar-deformation-techniques.md](research/avatar-deformation-techniques.md) — 基礎知識。クロスフェード・ワープ・モーフィング・流れ場・メッシュ変形などの用語と、アバターの方式の比較
+- [research/inochi2d.md](research/inochi2d.md) — 配布形式 Inochi2D の全体像・制限 (macOS で Creator が起動しない等)。INP 形式・Session・ブラウザ経路の各ページへの入口
 
 ## 分類
 
