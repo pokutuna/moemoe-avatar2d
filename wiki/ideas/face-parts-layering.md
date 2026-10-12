@@ -3,7 +3,7 @@ type: Idea
 title: 目・口の部品と、その上に重なる物 (メガネなど) の重ね順
 description: 目・口を別の部品として顔の上に重ねるとき、メガネのように目より手前にある物の扱い。メガネを層として切り出す案と、目の部品をマスクで切り抜く案。未検証
 tags: [inochi2d, segmentation]
-timestamp: 2026-10-13T12:00:00+09:00
+timestamp: 2026-10-13T06:00:00+09:00
 status: open
 ---
 
@@ -34,7 +34,14 @@ status: open
 - メガネを角度ごとの絵から安定して切り出せるか ([See-through](../research/see-through-layer-decomposition.md) などの層分解が使えるか)
 - メガネの層やマスクを、キービューの共通メッシュで一緒に歪ませて破綻しないか
 
+## 状況 (2026-10-13)
+
+- 口だけ先に、回転動画で部品にして試した ([口を描いた部品にする](../findings/mouth-as-drawn-part.md))。口はメガネと重ならないので、重ね順の問題は出ていない
+- 目は未着手。この案の本題 (メガネより奥に目を置く) は目を部品にするときに確かめる
+
 ## 関連
+
+- [口を描いた部品にする](../findings/mouth-as-drawn-part.md)
 
 - [あいびぃ氏の事例](../research/2d-avatar-ivy432hz.md)
 - [Inochi2D](../research/inochi2d.md)
