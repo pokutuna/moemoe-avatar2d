@@ -3,7 +3,7 @@ type: Idea
 title: See-through を Hugging Face Space で試す
 description: See-through の公式デモ (ZeroGPU) を PRO の枠 (1 日 40 分) で短時間試す手順と確かめる項目。正面の絵 1 枚で層の質を見て、次に隣り合う角度の 2 枚で層の分け方が揃うかを見る。出力 PSD は Anime2.5DRig か Inochi Creator に入れて動かしてみる
 tags: [segmentation, prior-art]
-timestamp: 2026-10-12T23:30:00+09:00
+timestamp: 2026-10-13T05:00:00+09:00
 resource: https://huggingface.co/spaces/24yearsold/see-through-demo
 status: open
 ---
@@ -12,6 +12,11 @@ status: open
 
 [See-through](../research/see-through-layer-decomposition.md) が、このプロジェクトの絵でどこまで使えるかを短時間で確かめる。
 ローカルは NVIDIA の GPU が要るので、公式の Hugging Face Space (ZeroGPU) を PRO アカウントで使う。
+
+## 状況 (2026-10-13)
+
+- 手順 1 (正面の絵 1 枚) まで実施し、いったん保留にした。結果は [試した記録](../notes/20261013-try-see-through.md)、分かったことは [デフォルメ絵での See-through の挙動](../findings/see-through-on-deformed-art.md)
+- 手順 2 (隣り合う角度で層が揃うか) は、角度違いの絵ができてから行う
 
 ## 前提 (調査済み)
 
@@ -61,6 +66,7 @@ status: open
 
 ## 関連
 
+- [試した記録 (2026-10-13)](../notes/20261013-try-see-through.md)
 - [See-through (層分解)](../research/see-through-layer-decomposition.md)
 - [2.5D カートゥーンモデル](../research/2.5d-cartoon-models.md)
 - [格子点の絵を画像生成で作る案](keyframes-by-image-generation.md)

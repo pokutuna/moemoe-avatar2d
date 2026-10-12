@@ -137,6 +137,7 @@ See-through の README が紹介しているもの。どちらも PSD から自�
 
 ## 関連
 
+- [デフォルメ絵での See-through の挙動](../findings/see-through-on-deformed-art.md) — 実際に試して分かったこと
 - [See-through を試す](../ideas/try-see-through.md)
 - [Anime2.5DRig](anime-2.5d-rig.md)
 - [2.5D カートゥーンモデル](2.5d-cartoon-models.md)
