@@ -1,0 +1,192 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Orbit Mouth Part</title>
+<style>
+  :root { --bg: #f4f2ef; --fg: #222; --muted: #777; --panel: #fff; --line: #ddd; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #1d1d1f; --fg: #eee; --muted: #999; --panel: #2a2a2d; --line: #444; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--fg); font: 14px/1.5 system-ui, sans-serif; }
+  main { max-width: 1000px; margin: 0 auto; padding: 16px; display: grid; gap: 16px; grid-template-columns: minmax(0, 1fr) 280px; }
+  @media (max-width: 760px) { main { grid-template-columns: 1fr; } }
+  #stage { position: relative; background: #fff; border-radius: 8px; overflow: hidden; aspect-ratio: 1; }
+  canvas { width: 100%; height: 100%; display: block; }
+  #msg { position: absolute; inset: 0; display: grid; place-items: center; color: #777; padding: 16px; text-align: center; }
+  aside { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 12px 16px; display: grid; gap: 10px; align-content: start; }
+  label { display: grid; gap: 2px; }
+  label.check { display: flex; gap: 6px; align-items: center; }
+  input[type=range] { width: 100%; }
+  .row { display: flex; justify-content: space-between; color: var(--muted); font-variant-numeric: tabular-nums; }
+  h1 { font-size: 16px; margin: 0; }
+  small { color: var(--muted); }
+</style>
+</head>
+<body>
+<main>
+  <div id="stage"><canvas id="cv" width="768" height="768"></canvas><div id="msg">読み込み中…</div></div>
+  <aside>
+    <h1>Orbit Mouth Part</h1>
+    <small>口を消した土台を左右に回し、口はブラウザで描いて乗せる。</small>
+    <label><span>左右の範囲 ±<span id="rangeV"></span>°</span><input id="range" type="range" min="10" max="80" step="5" value="45"></label>
+    <label class="check"><input id="idle" type="checkbox" checked> 操作が無いときゆらゆら</label>
+    <hr>
+    <label><span>口の開き <span id="openV"></span></span><input id="open" type="range" min="0" max="1" step="0.01" value="0"></label>
+    <label><span>すぼめる (う) <span id="roundV"></span></span><input id="round" type="range" min="0" max="1" step="0.01" value="0"></label>
+    <label class="check"><input id="talk" type="checkbox"> 自動でしゃべる</label>
+    <label class="check"><input id="mic" type="checkbox"> マイクの音量で開く</label>
+    <label class="check"><input id="hide" type="checkbox"> 口を描かない (土台だけ)</label>
+    <label class="check"><input id="guide" type="checkbox"> 口の基準点を表示</label>
+    <div class="row"><span>yaw</span><span id="yawV">-</span></div>
+  </aside>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+const cv = $("cv"), ctx = cv.getContext("2d");
+const LINE = "#222", INSIDE = "#7b2a33", TONGUE = "#e98a90";
+
+let manifest, mouth, imgs = [];
+let yaw = 0, target = 0, lastInput = -1e9;
+let open = 0, openTarget = 0, talkNext = 0, micLevel = null;
+
+const load = (src) => new Promise((ok, ng) => { const im = new Image(); im.onload = () => ok(im); im.onerror = ng; im.src = src; });
+
+async function init() {
+  manifest = await (await fetch("out/morph/manifest.json")).json();
+  mouth = await (await fetch("out/mouth.json")).json();
+  let done = 0;
+  imgs = await Promise.all(manifest.items.map((_, i) =>
+    load(`out/morph/sparse/${String(i).padStart(4, "0")}.jpg`).then((im) => { $("msg").textContent = `読み込み中… ${++done}/${manifest.items.length}`; return im; })));
+  $("range").max = Math.floor(manifest.items.at(-1).yaw);
+  $("msg").remove();
+  requestAnimationFrame(tick);
+}
+
+const lerp = (a, b, t) => a + (b - a) * t;
+const lerp2 = (p, q, t) => [lerp(p[0], q[0], t), lerp(p[1], q[1], t)];
+
+function itemAt(deg) {
+  const items = manifest.items, y0 = items[0].yaw, y1 = items.at(-1).yaw;
+  const i = Math.round((deg - y0) / (y1 - y0) * (items.length - 1));
+  return Math.max(0, Math.min(items.length - 1, i));
+}
+
+// 補間中の口の基準点。土台の sparse 変形と同じく、両端のフレームの点を線形に動かす
+function mouthAt(item) {
+  const a = mouth.frames[item.frames[0]].mouth, b = mouth.frames[item.frames[1]].mouth;
+  if (!a || !b) return a || b;
+  const t = item.t;
+  return { left: lerp2(a.left, b.left, t), right: lerp2(a.right, b.right, t), mid: lerp2(a.mid, b.mid, t), thickness: lerp(a.thickness, b.thickness, t) };
+}
+
+function drawMouth(m, open, round) {
+  let { left: L, right: R, mid: P } = m;
+  const M = lerp2(L, R, 0.5);
+  // すぼめると両端が中央に寄る
+  L = lerp2(L, M, round * 0.35);
+  R = lerp2(R, M, round * 0.35);
+  // 両端と中央を通る二次曲線の制御点
+  const C = [2 * P[0] - M[0], 2 * P[1] - M[1]];
+  const dx = R[0] - L[0], dy = R[1] - L[1], len = Math.hypot(dx, dy);
+  const down = [-dy / len, dx / len];
+  const depth = len * 0.4 * open * (1 + round * 0.8);
+  // 上唇は開くほど平らに、下唇は丸く下へふくらむ (三次曲線の制御点の膨らみは 3/4 になるので割り戻す)
+  const Cu = lerp2(C, M, open * 0.85 + round * 0.4);
+  const sag = Math.hypot(P[0] - M[0], P[1] - M[1]);
+  const h = (sag + depth) / 0.75;
+  const Rl = [lerp(R[0], M[0], 0.1) + down[0] * h, lerp(R[1], M[1], 0.1) + down[1] * h];
+  const Ll = [lerp(L[0], M[0], 0.1) + down[0] * h, lerp(L[1], M[1], 0.1) + down[1] * h];
+  const Cl = [M[0] + down[0] * (sag + depth), M[1] + down[1] * (sag + depth)];
+
+  ctx.lineCap = "round";
+  ctx.lineJoin = "round";
+  ctx.lineWidth = m.thickness * 0.95;
+  ctx.strokeStyle = LINE;
+
+  if (open < 0.04) {
+    ctx.beginPath();
+    ctx.moveTo(...L);
+    ctx.quadraticCurveTo(...lerp2(C, M, round * 0.4), ...R);
+    ctx.stroke();
+    return;
+  }
+  const shape = new Path2D();
+  shape.moveTo(...L);
+  shape.quadraticCurveTo(...Cu, ...R);
+  shape.bezierCurveTo(...Rl, ...Ll, ...L);
+  shape.closePath();
+  ctx.fillStyle = INSIDE;
+  ctx.fill(shape);
+  // 舌: 下唇の内側に沿った楕円を口の形で切り抜く
+  ctx.save();
+  ctx.clip(shape);
+  ctx.fillStyle = TONGUE;
+  ctx.beginPath();
+  ctx.ellipse(Cl[0], Cl[1], len * 0.3, (sag + depth) * 0.45, Math.atan2(dy, dx), 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+  ctx.stroke(shape);
+}
+
+function updateOpen(now) {
+  if ($("mic").checked && micLevel) {
+    openTarget = Math.max(0, Math.min(1, (micLevel() - 0.015) * 10));
+  } else if ($("talk").checked) {
+    if (now > talkNext) {
+      openTarget = Math.random() < 0.25 ? 0 : 0.2 + Math.random() * 0.8;
+      talkNext = now + 90 + Math.random() * 120;
+    }
+  } else {
+    openTarget = Number($("open").value);
+  }
+  open += (openTarget - open) * 0.35;
+  if ($("talk").checked || $("mic").checked) $("open").value = open.toFixed(2);
+  $("openV").textContent = open.toFixed(2);
+}
+
+function tick(now) {
+  if ($("idle").checked && now - lastInput > 2500) target = Math.sin(now / 1400) * Math.min(20, Number($("range").value));
+  yaw += (target - yaw) * 0.15;
+  updateOpen(now);
+  const i = itemAt(yaw), item = manifest.items[i];
+  ctx.drawImage(imgs[i], 0, 0, cv.width, cv.height);
+  const m = mouthAt(item);
+  if (m && !$("hide").checked) drawMouth(m, open, Number($("round").value));
+  if (m && $("guide").checked) {
+    ctx.fillStyle = "#0a0";
+    for (const p of [m.left, m.right, m.mid]) { ctx.beginPath(); ctx.arc(p[0], p[1], 5, 0, Math.PI * 2); ctx.fill(); }
+  }
+  $("yawV").textContent = `${yaw.toFixed(1)}°`;
+  requestAnimationFrame(tick);
+}
+
+async function startMic() {
+  const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+  const ac = new AudioContext();
+  const an = ac.createAnalyser();
+  an.fftSize = 1024;
+  ac.createMediaStreamSource(stream).connect(an);
+  const buf = new Float32Array(an.fftSize);
+  micLevel = () => { an.getFloatTimeDomainData(buf); let s = 0; for (const v of buf) s += v * v; return Math.sqrt(s / buf.length); };
+}
+
+window.addEventListener("pointermove", (e) => {
+  const r = cv.getBoundingClientRect();
+  if (e.target.closest("aside")) return;
+  const x = Math.max(-1, Math.min(1, (e.clientX - r.left) / r.width * 2 - 1));
+  target = x * Number($("range").value);
+  lastInput = performance.now();
+});
+$("mic").addEventListener("change", () => { if ($("mic").checked && !micLevel) startMic().catch((e) => { $("mic").checked = false; alert(`マイクを使えません: ${e.message}`); }); });
+for (const id of ["range", "round"]) {
+  const show = () => { $(`${id}V`).textContent = $(id).value; };
+  $(id).addEventListener("input", show);
+  show();
+}
+init().catch((err) => { $("msg").textContent = `out/ を読めません。README の手順で先に生成してください (${err.message})`; });
+</script>
+</body>
+</html>

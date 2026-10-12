@@ -30,6 +30,9 @@ METHODS = ["crossfade", "dis", "raft", "grid", "sparse"]
 
 
 def load_frames(video: Path) -> list[np.ndarray]:
+    """動画、または連番画像の入ったディレクトリを読む。"""
+    if video.is_dir():
+        return [cv2.imread(str(p)) for p in sorted(video.glob("*.png"))]
     cap = cv2.VideoCapture(str(video))
     frames = []
     while True:
