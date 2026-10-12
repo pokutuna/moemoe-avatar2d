@@ -1,0 +1,182 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Orbit Viewer</title>
+<style>
+  :root { --bg: #f4f2ef; --fg: #222; --muted: #777; --panel: #fff; --line: #ddd; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #1d1d1f; --fg: #eee; --muted: #999; --panel: #2a2a2d; --line: #444; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--fg); font: 14px/1.5 system-ui, sans-serif; }
+  main { max-width: 960px; margin: 0 auto; padding: 16px; display: grid; gap: 16px; grid-template-columns: minmax(0, 1fr) 280px; }
+  @media (max-width: 760px) { main { grid-template-columns: 1fr; } }
+  #stage { position: relative; background: #fff; border-radius: 8px; overflow: hidden; aspect-ratio: 1; cursor: crosshair; touch-action: none; }
+  #stage.drag { cursor: grab; }
+  canvas { width: 100%; height: 100%; display: block; }
+  #msg { position: absolute; inset: 0; display: grid; place-items: center; color: #777; text-align: center; padding: 16px; }
+  aside { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 12px 16px; display: grid; gap: 10px; align-content: start; }
+  label { display: grid; gap: 2px; }
+  label.check { display: flex; gap: 6px; align-items: center; }
+  input[type=range] { width: 100%; }
+  .row { display: flex; justify-content: space-between; color: var(--muted); font-variant-numeric: tabular-nums; }
+  h1 { font-size: 16px; margin: 0; }
+  small { color: var(--muted); }
+</style>
+</head>
+<body>
+<main>
+  <div id="stage"><canvas id="cv" width="768" height="768"></canvas><div id="msg">読み込み中…</div></div>
+  <aside>
+    <h1>Orbit Viewer</h1>
+    <small>360° 回転動画のフレームを角度で引いて表示する。動画をドロップで差し替え。</small>
+    <label><span>モード</span>
+      <select id="mode">
+        <option value="follow">マウスを見る (左右だけ)</option>
+        <option value="drag">ドラッグで 360°</option>
+      </select>
+    </label>
+    <label><span>見る範囲 ±<span id="rangeV"></span>°</span>
+      <input id="range" type="range" min="10" max="90" step="5" value="45">
+    </label>
+    <label><span>追従の速さ</span>
+      <input id="ease" type="range" min="0.02" max="1" step="0.01" value="0.15">
+    </label>
+    <label><span>360° に使うフレーム数 <span id="loopV"></span></span>
+      <input id="loop" type="range" min="2" max="2" step="1" value="2">
+    </label>
+    <label class="check"><input id="blend" type="checkbox" checked> 隣のフレームとクロスフェード</label>
+    <label class="check"><input id="reverse" type="checkbox"> 回転方向を逆にする</label>
+    <label class="check"><input id="idle" type="checkbox" checked> 操作が無いときゆらゆら</label>
+    <div class="row"><span>yaw</span><span id="yawV">-</span></div>
+    <div class="row"><span>frame</span><span id="frameV">-</span></div>
+    <small>yaw は画面の右を向く向きを +。動画は 0 フレーム目が正面の前提。</small>
+  </aside>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+const cv = $("cv"), ctx = cv.getContext("2d"), stage = $("stage"), msg = $("msg");
+const params = new URLSearchParams(location.search);
+const FPS = Number(params.get("fps") || 24);
+
+let frames = [];
+let yaw = 0, target = 0, lastInput = -1e9, dragStart = null;
+
+async function decode(blob) {
+  msg.style.display = "grid";
+  msg.textContent = "フレームを展開中…";
+  frames = [];
+  const video = document.createElement("video");
+  video.muted = true;
+  video.playsInline = true;
+  video.src = URL.createObjectURL(blob);
+  await new Promise((ok, ng) => { video.onloadeddata = ok; video.onerror = () => ng(new Error("動画を読めません")); });
+  const n = Math.round(video.duration * FPS);
+  cv.width = video.videoWidth;
+  cv.height = video.videoHeight;
+  for (let i = 0; i < n; i++) {
+    video.currentTime = (i + 0.5) / FPS;
+    await new Promise((ok) => video.addEventListener("seeked", ok, { once: true }));
+    frames.push(await createImageBitmap(video));
+    msg.textContent = `フレームを展開中… ${i + 1}/${n}`;
+  }
+  URL.revokeObjectURL(video.src);
+  // 末尾は先頭とほぼ同じ絵なので、既定では 1 枚少なく 360° に割り当てる
+  $("loop").max = n;
+  $("loop").min = Math.max(2, n - 6);
+  $("loop").value = n - 1;
+  $("loopV").textContent = n - 1;
+  msg.style.display = "none";
+}
+
+function frameAt(deg) {
+  const loop = Number($("loop").value);
+  const dir = $("reverse").checked ? 1 : -1; // 動画はフレームが進むと画面の左を向く
+  let f = (dir * deg / 360) * loop;
+  f = ((f % loop) + loop) % loop;
+  return f;
+}
+
+function draw() {
+  if (!frames.length) return;
+  const loop = Number($("loop").value);
+  const f = frameAt(yaw);
+  const a = Math.floor(f), b = (a + 1) % loop, t = f - a;
+  ctx.globalAlpha = 1;
+  if ($("blend").checked) {
+    ctx.drawImage(frames[a], 0, 0, cv.width, cv.height);
+    ctx.globalAlpha = t;
+    ctx.drawImage(frames[b], 0, 0, cv.width, cv.height);
+    ctx.globalAlpha = 1;
+  } else {
+    ctx.drawImage(frames[Math.round(f) % loop], 0, 0, cv.width, cv.height);
+  }
+  $("yawV").textContent = `${(((yaw + 180) % 360 + 360) % 360 - 180).toFixed(1)}°`;
+  $("frameV").textContent = f.toFixed(2);
+}
+
+function tick(now) {
+  const mode = $("mode").value;
+  if (mode === "follow" && $("idle").checked && now - lastInput > 2500) {
+    target = Math.sin(now / 1400) * Math.min(20, Number($("range").value));
+  }
+  yaw += (target - yaw) * Number($("ease").value);
+  draw();
+  requestAnimationFrame(tick);
+}
+
+function pointerX(e) {
+  const r = stage.getBoundingClientRect();
+  return (e.clientX - r.left) / r.width * 2 - 1; // -1..1
+}
+
+window.addEventListener("pointermove", (e) => {
+  if ($("mode").value === "follow") {
+    const x = Math.max(-1, Math.min(1, pointerX(e)));
+    target = x * Number($("range").value);
+    lastInput = performance.now();
+  } else if (dragStart) {
+    target = dragStart.yaw + (e.clientX - dragStart.x) * 0.6;
+  }
+});
+stage.addEventListener("pointerdown", (e) => {
+  if ($("mode").value !== "drag") return;
+  stage.setPointerCapture(e.pointerId);
+  dragStart = { x: e.clientX, yaw: target };
+});
+window.addEventListener("pointerup", () => { dragStart = null; });
+
+$("mode").addEventListener("change", () => {
+  stage.classList.toggle("drag", $("mode").value === "drag");
+  // 360° から追従に戻すとき、一番近い正面側へ寄せて急回転を防ぐ
+  yaw = (((yaw + 180) % 360 + 360) % 360) - 180;
+  target = 0;
+});
+const showRange = () => { $("rangeV").textContent = $("range").value; };
+$("range").addEventListener("input", showRange);
+$("loop").addEventListener("input", () => { $("loopV").textContent = $("loop").value; });
+showRange();
+
+stage.addEventListener("dragover", (e) => e.preventDefault());
+stage.addEventListener("drop", (e) => {
+  e.preventDefault();
+  const file = e.dataTransfer.files[0];
+  if (file) decode(file).catch((err) => { msg.textContent = err.message; });
+});
+
+(async () => {
+  const src = params.get("src") || "../../imgs/yokko-orbit.mp4";
+  try {
+    const res = await fetch(src);
+    if (!res.ok) throw new Error(`${src} を読めません (${res.status})`);
+    await decode(await res.blob());
+  } catch (err) {
+    msg.textContent = `${err.message}\n動画ファイルをここにドロップしてください`;
+  }
+  requestAnimationFrame(tick);
+})();
+</script>
+</body>
+</html>

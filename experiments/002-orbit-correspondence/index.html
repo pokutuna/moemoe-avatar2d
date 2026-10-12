@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Orbit Correspondence</title>
+<style>
+  :root { --bg: #f4f2ef; --fg: #222; --muted: #777; --panel: #fff; --line: #ddd; --accent: #d33; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #1d1d1f; --fg: #eee; --muted: #999; --panel: #2a2a2d; --line: #444; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--fg); font: 14px/1.5 system-ui, sans-serif; }
+  header { max-width: 1200px; margin: 0 auto; padding: 12px 16px; display: flex; flex-wrap: wrap; gap: 8px 20px; align-items: center; }
+  h1 { font-size: 16px; margin: 0; }
+  header label { display: flex; gap: 6px; align-items: center; }
+  .stat { color: var(--muted); font-variant-numeric: tabular-nums; }
+  #grid { max-width: 1200px; margin: 0 auto; padding: 0 16px 16px; display: grid; gap: 8px; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); }
+  #grid.solo { grid-template-columns: minmax(0, 720px); justify-content: center; }
+  figure { margin: 0; background: #fff; border-radius: 6px; overflow: hidden; position: relative; cursor: zoom-in; border: 2px solid transparent; }
+  #grid.solo figure { cursor: zoom-out; }
+  figure.hidden { display: none; }
+  canvas { width: 100%; aspect-ratio: 1; display: block; }
+  figcaption { position: absolute; left: 6px; top: 4px; color: var(--accent); font-weight: 600; font-size: 13px; }
+  #msg { text-align: center; color: var(--muted); padding: 24px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Orbit Correspondence</h1>
+  <label>範囲 ±<span id="rangeV"></span>° <input id="range" type="range" min="5" max="45" step="5" value="45"></label>
+  <label>追従 <input id="ease" type="range" min="0.02" max="1" step="0.01" value="0.15"></label>
+  <label><input id="idle" type="checkbox" checked> ゆらゆら</label>
+  <label><input id="snap" type="checkbox"> 元フレームだけ (5° 刻み)</label>
+  <span class="stat" id="stat">-</span>
+</header>
+<div id="msg">読み込み中…</div>
+<div id="grid"></div>
+<script>
+const $ = (id) => document.getElementById(id);
+const grid = $("grid");
+const showRange = () => { $("rangeV").textContent = $("range").value; };
+let manifest, views = [], yaw = 0, target = 0, lastInput = -1e9;
+
+const load = (src) => new Promise((ok, ng) => { const im = new Image(); im.onload = () => ok(im); im.onerror = ng; im.src = src; });
+
+async function init() {
+  manifest = await (await fetch("out/manifest.json")).json();
+  // スライダーの上限は生成した範囲に合わせる
+  $("range").max = Math.floor(manifest.items.at(-1).yaw);
+  showRange();
+  const n = manifest.items.length;
+  let done = 0;
+  for (const m of manifest.methods) {
+    const fig = document.createElement("figure");
+    fig.innerHTML = `<canvas width="768" height="768"></canvas><figcaption>${m}</figcaption>`;
+    fig.addEventListener("click", () => toggleSolo(fig));
+    grid.append(fig);
+    const imgs = await Promise.all(manifest.items.map((_, i) =>
+      load(`out/${m}/${String(i).padStart(4, "0")}.jpg`).then((im) => { $("msg").textContent = `読み込み中… ${++done}/${n * manifest.methods.length}`; return im; })));
+    views.push({ m, fig, ctx: fig.querySelector("canvas").getContext("2d"), imgs });
+  }
+  $("msg").remove();
+  requestAnimationFrame(tick);
+}
+
+function toggleSolo(fig) {
+  const solo = !grid.classList.contains("solo");
+  grid.classList.toggle("solo", solo);
+  for (const v of views) v.fig.classList.toggle("hidden", solo && v.fig !== fig);
+}
+
+function indexAt(deg) {
+  // items は yaw の昇順に等間隔で並んでいる
+  const items = manifest.items, y0 = items[0].yaw, y1 = items.at(-1).yaw;
+  let i = (deg - y0) / (y1 - y0) * (items.length - 1);
+  i = Math.max(0, Math.min(items.length - 1, Math.round(i)));
+  if ($("snap").checked) i = Math.round(i / manifest.steps) * manifest.steps;
+  return i;
+}
+
+function tick(now) {
+  if ($("idle").checked && now - lastInput > 2500) target = Math.sin(now / 1400) * Math.min(20, Number($("range").value));
+  yaw += (target - yaw) * Number($("ease").value);
+  const i = indexAt(yaw), it = manifest.items[i];
+  for (const v of views) {
+    if (v.fig.classList.contains("hidden")) continue;
+    v.ctx.drawImage(v.imgs[i], 0, 0, 768, 768);
+  }
+  $("stat").textContent = `yaw ${yaw.toFixed(1)}°  frames ${it.frames[0]}→${it.frames[1]}  t=${it.t.toFixed(2)}`;
+  requestAnimationFrame(tick);
+}
+
+window.addEventListener("pointermove", (e) => {
+  const x = Math.max(-1, Math.min(1, e.clientX / innerWidth * 2 - 1));
+  target = x * Number($("range").value);
+  lastInput = performance.now();
+});
+$("range").addEventListener("input", showRange);
+showRange();
+init().catch((err) => { $("msg").textContent = `out/manifest.json を読めません。先に morph.py を実行してください (${err.message})`; });
+</script>
+</body>
+</html>
