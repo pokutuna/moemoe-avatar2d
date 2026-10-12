@@ -3,7 +3,7 @@ type: Idea
 title: 格子点の絵を画像生成で作り、FL2VA の端点にする案
 description: 5x5 の格子点の絵を動画から選ばず、画像生成で角度を指定して作り、向きを確かめてから H3 の FL2VA の先頭・末尾に与える案。動画は格子点の間の対応点を求める材料になり、アニメ顔の姿勢推定がほぼ要らなくなる。未検証
 tags: [image-generation, video-generation, minimax-h3]
-timestamp: 2026-10-12T19:00:00+09:00
+timestamp: 2026-10-13T10:00:00+09:00
 status: open
 ---
 
@@ -38,11 +38,13 @@ status: open
 - **角度の細かさ**: 正面と真横は出せても、15° 刻みや斜め上下を描き分けられるか (推測で、出しにくいと見ている)
 - **向きの確かめ方**: 目視で足りるか、アニメ顔のランドマーク検出などで数値にするか
 - **終端の守られ方**: FL2VA で与えた末尾の絵と、動画の最後のフレームの一致度。肩・背景がずれないか。計画の M2 と同じ項目 ([MiniMax H3](../research/minimax-h3.md))
-- 使う画像生成モデルとその利用条件 (未選定)
+- 使う画像生成モデルとその利用条件 (未選定)。候補と三面図・角度指定の方法は [元絵づくりの画像生成モデル](../research/image-generation-models.md)。調べた範囲では ±15° 刻みを直接出せるという報告は無く、角度指定の LoRA も 45° 刻み
 
 ## 関連
 
+- [元絵づくりの画像生成モデル](../research/image-generation-models.md)
 - [MiniMax H3](../research/minimax-h3.md)
+- [360° Orbit LoRA](../research/minimax-h3-360-orbit-lora.md) — yaw の格子点の絵を 1 本の周回動画から取る候補
 - [生成経路: OpenRouter](../references/video-generation-route.md)
 - [格子補間を Inochi2D のパラメータで表す案](inochi2d-grid-morph-mapping.md)
 - [変形技術の概観](../research/avatar-deformation-techniques.md)
