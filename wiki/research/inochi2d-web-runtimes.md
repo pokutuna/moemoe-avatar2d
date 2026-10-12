@@ -74,6 +74,7 @@ README の機能表と、ソース (`formats/payload.rs`, `params.rs`) を読ん
 
 ## 関連
 
+- [ブラウザで 2D アバターを動かす形式とランタイム](web-avatar-runtimes.md) — 他の形式との比較
 - [Inochi2D](inochi2d.md)
 - [INP ファイル形式](inochi2d-inp-format.md)
 - [格子補間を Inochi2D で表す案](../ideas/inochi2d-grid-morph-mapping.md)

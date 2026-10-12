@@ -94,6 +94,7 @@ sources:
 
 ## 関連
 
+- [ブラウザで 2D アバターを動かす形式とランタイム](web-avatar-runtimes.md) — 他の形式との比較
 - [変形技術の概観](avatar-deformation-techniques.md)
 - [Inochi2D をブラウザで動かす経路](inochi2d-web-runtimes.md)
 - [あいびぃ氏の事例](2d-avatar-ivy432hz.md)
