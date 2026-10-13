@@ -33,10 +33,12 @@ sources:
 - 状態ごとに絵を持つと、角度 x 口 x 目 … の掛け算で増える (例: 9 x 5 x 4 x 3 = 540 枚)。土台は角度だけ、口・目は部品にすると足し算 (25 + 4 + 3 程度) になる (見積もり)
 - 母音の口は画像生成で正面の絵を作り、口の 3 点 (両端・中央) を各角度の 3 点に合わせて変形すれば乗せられる見込み (未検証)
 - 目も同じ方法 (見つけて消し、基準点に部品を乗せる) を試す価値がある。メガネとの重ね順は [目・口の部品と重ね順](../ideas/face-parts-layering.md) の課題
+  - 2026-10-13 に試した: [目を描いた部品にする](eyes-as-drawn-part.md)
 
 ## 関連
 
 - [記録 (2026-10-13)](../notes/20261013-orbit-experiments.md)
 - [線画のフレーム間の対応](line-art-frame-correspondence.md)
+- [目を描いた部品にする](eyes-as-drawn-part.md)
 - [目・口の部品と重ね順](../ideas/face-parts-layering.md)
 - [あいびぃ氏の事例](../research/2d-avatar-ivy432hz.md)
