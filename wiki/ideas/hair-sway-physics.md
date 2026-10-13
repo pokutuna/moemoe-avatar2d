@@ -3,8 +3,8 @@ type: Idea
 title: 髪の揺れを Inochi2D の物理と deform バインドで表す案
 description: 元ネタの「揺れの地図 + 2 段のばね」を、Inochi2D の SimplePhysics・揺れ用パラメータ・deform バインドに置き換える案。地図の重みを共通メッシュの頂点で共有できる利点と、25 Part 分のバインド・角度に依らない揺れ・層を分けないことによる境界の伸びといった注意点。未検証
 tags: [inochi2d, morphing, mesh-deformation]
-timestamp: 2026-10-13T12:00:00+09:00
-status: open
+timestamp: 2026-10-13T14:00:00+09:00
+status: doing
 ---
 
 # 髪の揺れを Inochi2D の物理と deform バインドで表す案
@@ -45,6 +45,14 @@ Inochi2D の物理は 3 段で組む ([Inochi2D](../research/inochi2d.md#物理�
 - **実装状況**: `deform` バインドは 0.8.7 では動くが、main (0.9) では作り直し中
 
 髪を後ろ髪・前髪の層に分ければ、境界の伸びと前後関係をまとめて解ける。代わりに層ごとのキービューの絵が要る ([See-through](../research/see-through-layer-decomposition.md)、[2.5D カートゥーンモデル](../research/2.5d-cartoon-models.md))。
+
+## ブラウザで試した (2026-10-13)
+
+[記録 (2026-10-13)](../notes/20261013-orbit-experiments.md) の 005。Inochi2D ではなく WebGL で、おさげだけに揺れの重みを付けて 2 段のばねで回した (`experiments/005-orbit-ponytail-sway/`)。
+
+- 2 段のばねによる揺れ方は良かった
+- 層を分けないことによる問題は、境界の伸びより「おさげが接する肩・シャツの輪郭も揺れて見える」形で出た。おさげが退いた所に下の絵が無い
+- おさげを層に分けて下を補修すれば改善する見込み (未検証)
 
 ## 確かめること
 
