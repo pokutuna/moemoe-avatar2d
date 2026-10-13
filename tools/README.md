@@ -6,6 +6,7 @@
 | スクリプト | 内容 |
 | --- | --- |
 | `gen_image.py` | OpenRouter の Image API で画像を作る (既定は Nano Banana 2.1)。参照画像は `-i` で複数渡せる |
+| `gen_video.py` | OpenRouter の Video API で動画を作る / 編集する (既定は FLUX Video Edit)。入力動画は https の URL で渡す (data URL は断られる) |
 | `frames.py` | 動画からフレームを抜く (`--frames 0,3,6` / `--every N`)。`--sheet COLS` で一覧画像も作る |
 | `genlib.py` | 共通部分 (API 呼び出し、生成記録) |
 

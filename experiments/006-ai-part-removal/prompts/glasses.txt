@@ -1,0 +1,1 @@
+Remove the glasses completely (both the black frames and the bridge). Where the frames covered the face, eyes and hair, redraw what would be underneath in exactly the same art style. Do not change anything else: every other line, color, shape and position, and the plain white background, must stay exactly the same as the input image. Same framing, same size.

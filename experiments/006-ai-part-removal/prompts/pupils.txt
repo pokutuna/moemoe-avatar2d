@@ -1,0 +1,1 @@
+Remove the black pupils (including their white highlights) from both eyes, leaving only the empty white of the eyes inside their outlines. Keep the glasses. Do not change anything else: every other line, color, shape and position, and the plain white background, must stay exactly the same as the input image. Same framing, same size.

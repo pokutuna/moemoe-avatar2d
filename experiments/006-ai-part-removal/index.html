@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>006 下の層のモーフィング</title>
+<style>
+  body { margin: 0; font: 14px sans-serif; background: #fafafa; color: #222; }
+  header { padding: 8px 16px; display: flex; gap: 16px; align-items: center; flex-wrap: wrap; }
+  .row { display: flex; gap: 8px; padding: 0 16px; flex-wrap: wrap; }
+  figure { margin: 0; flex: 1 1 280px; max-width: 480px; }
+  figure img { width: 100%; display: block; background: #fff; }
+  figcaption { padding: 4px 0; color: #555; }
+  input[type=range] { width: 320px; }
+</style>
+</head>
+<body>
+<header>
+  <strong>yaw <span id="yaw">0</span>°</strong>
+  <input id="slider" type="range" min="0" max="120" value="60">
+  <label><input id="play" type="checkbox" checked> 往復</label>
+  <label>速さ <input id="speed" type="range" min="10" max="120" value="40"></label>
+  <span>画像の上でマウスを左右に動かしても回る</span>
+</header>
+<div class="row" id="row">
+  <figure><img id="truth"><figcaption>元の動画 (5° おき、近いフレーム)</figcaption></figure>
+  <figure><img id="orig"><figcaption>元のキー (20° おき) をモーフィング</figcaption></figure>
+  <figure><img id="under"><figcaption>AI で消した下の層 (20° おき) をモーフィング</figcaption></figure>
+</div>
+<script>
+const out = "out/morph/";
+const slider = document.getElementById("slider");
+const imgs = ["truth", "orig", "under"].map((k) => [k, document.getElementById(k)]);
+let items = [];
+const cache = {};
+function src(k, i) { return `${out}${k}/${String(i).padStart(4, "0")}.jpg`; }
+function show(i) {
+  i = Math.max(0, Math.min(items.length - 1, Math.round(i)));
+  for (const [k, el] of imgs) el.src = src(k, i);
+  document.getElementById("yaw").textContent = items[i].yaw.toFixed(0);
+  slider.value = i;
+}
+fetch(out + "manifest.json").then((r) => r.json()).then((m) => {
+  items = m.items;
+  slider.max = items.length - 1;
+  for (let i = 0; i < items.length; i++)
+    for (const [k] of imgs) { const im = new Image(); im.src = src(k, i); cache[k + i] = im; }
+  show(items.length / 2);
+  let pos = items.length / 2, dir = 1, last = performance.now();
+  function tick(now) {
+    const dt = (now - last) / 1000; last = now;
+    if (document.getElementById("play").checked) {
+      pos += dir * dt * +document.getElementById("speed").value;
+      if (pos > items.length - 1) { pos = items.length - 1; dir = -1; }
+      if (pos < 0) { pos = 0; dir = 1; }
+      show(pos);
+    }
+    requestAnimationFrame(tick);
+  }
+  requestAnimationFrame(tick);
+  slider.oninput = () => { document.getElementById("play").checked = false; pos = +slider.value; show(pos); };
+  document.getElementById("row").onmousemove = (e) => {
+    document.getElementById("play").checked = false;
+    const r = e.currentTarget.getBoundingClientRect();
+    pos = ((e.clientX - r.left) / r.width) * (items.length - 1);
+    show(pos);
+  };
+});
+</script>
+</body>
+</html>

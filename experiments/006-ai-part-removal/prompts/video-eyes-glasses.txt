@@ -1,0 +1,1 @@
+Remove the glasses and both eyes from the character in every frame. Where the glasses and eyes were, fill in plain skin in the same flat color as the surrounding face. Keep everything else exactly as it is: the hair, eyebrows, blush, mouth, face outline, clothing, line art style, colors, background and the camera motion. Do not add any new lines or details.
