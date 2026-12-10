@@ -1,0 +1,11 @@
+This image is a 3x3 head-angle reference sheet of one character, separated by thin gray lines. The middle row is already drawn: the same girl turned toward the viewer's left (left cell), facing the viewer (center cell), and turned toward the viewer's right (right cell). The top and bottom rows are empty.
+
+Fill the six empty cells so that the whole sheet reads as one consistent turnaround of the same head:
+- Top row: the same girl tilting her head UP about 20 degrees (chin raised, looking upward), each cell keeping the left-right turn of the cell directly below it. The face moves up slightly, the underside of the chin and jaw becomes visible, eyes and glasses sit higher on the face.
+- Bottom row: the same girl tilting her head DOWN about 20 degrees (chin lowered, looking downward), each cell keeping the left-right turn of the cell directly above it. The top of the head and the hair part become more visible, the face is shorter, the eyes and glasses sit lower.
+
+Strict rules:
+- Do not change the middle row at all. Keep its pixels, position and size as they are.
+- Every cell has the same canvas framing as the middle row: the same head size, the head centered in the cell at the same place, the shoulders and pink shirt at the bottom of the cell in the same place. Only the head rotates; the body does not move.
+- Same drawing style: thick black outlines with the same line weight, flat colors, the same hair color and bangs, the same side ponytail with the pink hair tie on the same side, the same thin black glasses, the same smile and pink cheeks.
+- Plain white background. Keep the thin gray grid lines. No text, no labels, no arrows.

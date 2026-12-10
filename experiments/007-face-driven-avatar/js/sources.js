@@ -173,7 +173,7 @@ export class CameraSource {
     this.last.confidence = 0;
   }
   async start() {
-    const base = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.22";
+    const base = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.21";
     const { FaceLandmarker, FilesetResolver } = await import(
       `${base}/vision_bundle.mjs`
     );

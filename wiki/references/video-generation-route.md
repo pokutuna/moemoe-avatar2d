@@ -3,7 +3,7 @@ type: Reference
 title: 動画生成の経路 (OpenRouter)
 description: MiniMax H3 はローカルではなく OpenRouter の API で呼ぶ前提。この前提で計画から外れる手段 (参照動画の Ref2VA、seed 固定など) と費用の目安をまとめる
 tags: [video-generation, minimax-h3, openrouter]
-timestamp: 2026-10-12T15:45:00+09:00
+timestamp: 2026-12-11T02:40:00+09:00
 sources:
   - https://openrouter.ai/minimax/hailuo-3/llms.txt
   - https://openrouter.ai/api/v1/videos/models
@@ -22,6 +22,8 @@ sources:
 - 呼び出し方・パラメータの詳細は [MiniMax H3 の調査](../research/minimax-h3.md#openrouter-経由の呼び出し)
 
 `INITIAL_PLAN.md` の「環境」節にある Space → ComfyUI / RunPod の流れは、この方針で置き換える。
+
+例外: 回転動画を作る [360° Orbit LoRA](../research/minimax-h3-360-orbit-lora.md) は、LoRA を OpenRouter に載せられないため、HF Space (`pablodawson/minimax-h3-360-orbit`) を使っている。007 の回転動画 (`imgs/yokko-orbit.mp4`) と、009 の上下の段の回転動画 4 本 (2026-12-11, `experiments/009-dense-flow/build/gen_orbit.py`)。GPU は呼び出した HF アカウントの ZeroGPU の割り当てから使われ、絵はプロンプトの埋め込みを作る別の Space (`multimodalart/qwen3vl-conditioner`) にも送られる。方針そのもの (H3 本体は OpenRouter) は変えていない
 
 ## この前提で計画に効くこと
 

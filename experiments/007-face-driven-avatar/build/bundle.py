@@ -73,6 +73,10 @@ class FrameGraph:
             for a, b in zip(ids, ids[1:]):
                 self.adj[a].add(b)
                 self.adj[b].add(a)
+        # 動画でつながっていないフレームどうしを直接つなぐ辺 (任意。例: 別の回転動画の同じ yaw のフレーム)
+        for a, b in src.get("links", []):
+            self.adj[a].add(b)
+            self.adj[b].add(a)
         self._gray: dict[str, np.ndarray] = {}
 
     def gray(self, fid: str) -> np.ndarray:
@@ -175,6 +179,48 @@ def triangulate(P: np.ndarray) -> np.ndarray:
 # ---- 向きの空間 ----
 
 
+def measure_yaw(recs: list[dict]) -> dict[str, float]:
+    """キーの絵から yaw (度) を見積もる。動画のフレーム番号から付けた yaw は、動画の回る速さが
+    一定でない (回り始めが遅い、段ごとに速さが違う) とずれるので、絵に描かれた向きで付け直す。
+
+    - 段 (同じ pitch) ごとに、yaw 0 のキーからの口の中央の横のずれ dx を測り、yaw = asin(dx / R)
+    - R (口の、回転の軸からの距離) は全段で 1 つ。両目の間隔 d から cos(yaw) = d / d0 で測った
+      yaw (15〜50° のもの。正面近くは acos が鈍い) に sin を合わせて決める
+    口が無いキーと、段に yaw 0 のキーが無い段は、元の yaw のまま
+    """
+    rows: dict[float, list[dict]] = {}
+    for r in recs:
+        rows.setdefault(r["pose"][1], []).append(r)
+    samples, dxs = [], {}
+    for rs in rows.values():
+        z = next((r for r in rs if r["pose"][0] == 0 and r.get("mouth")), None)
+        if z is None:
+            continue
+        c = z["mouth"]["mid"][0]
+        ez = [e for e in z["eyes"] if e]
+        d0 = abs(ez[1]["center"][0] - ez[0]["center"][0]) if len(ez) == 2 else None
+        for r in rs:
+            if not r.get("mouth"):
+                continue
+            dx = r["mouth"]["mid"][0] - c
+            dxs[r["id"]] = dx
+            es = [e for e in r["eyes"] if e]
+            if d0 and len(es) == 2:
+                d = abs(es[1]["center"][0] - es[0]["center"][0])
+                t = np.degrees(np.arccos(min(1.0, d / d0)))
+                if 15 < t < 50:
+                    samples.append((abs(dx), np.sin(np.radians(t))))
+    if len(samples) < 5:
+        raise SystemExit("yaw を測れない: 両目と口のあるキーが足りない")
+    A = np.array(samples)
+    R = float(A[:, 0] @ A[:, 1] / (A[:, 1] @ A[:, 1]))
+    print(f"measure_yaw: R={R:.1f}px ({len(A)} keys)")
+    return {
+        k: round(float(np.degrees(np.arcsin(np.clip(dx / R, -1, 1)))), 2)
+        for k, dx in dxs.items()
+    }
+
+
 def pose_simplices(poses: np.ndarray) -> list[list[int]]:
     if np.ptp(poses[:, 1]) < 1e-6:
         order = np.argsort(poses[:, 0])
@@ -191,6 +237,11 @@ def main() -> None:
     )
     ap.add_argument("--max-yaw", type=float, default=60)
     ap.add_argument("--step", type=float, default=5, help="yaw のキーの間隔 (度)")
+    ap.add_argument(
+        "--measure-yaw",
+        action="store_true",
+        help="キーの yaw を、フレーム番号から付けた値でなく絵の口と目の位置から測った値にする",
+    )
     args = ap.parse_args()
 
     L = load_json(OUT / "layers.json")
@@ -203,6 +254,7 @@ def main() -> None:
         and abs(r["pose"][0] / args.step - round(r["pose"][0] / args.step)) < 1e-6
     ]
     recs.sort(key=lambda r: (r["pose"][1], r["pose"][0]))
+    measured = measure_yaw(recs) if args.measure_yaw else {}
     dest = OUT / "bundle"
     if dest.exists():
         shutil.rmtree(dest)
@@ -216,6 +268,10 @@ def main() -> None:
         kd.mkdir()
         shutil.copy(lay / "base.jpg", kd / "base.jpg")
         key = {"id": r["id"], "pose": r["pose"], "base": f"k{i:02d}/base.jpg"}
+        if r["id"] in measured:
+            # label: 素材で付けた向き (フレーム番号からの値)。pose は測った値
+            key["label"] = r["pose"]
+            key["pose"] = [measured[r["id"]], r["pose"][1]]
 
         # 瞳: 左右を別の画像にする (まばたきを片目ずつ)
         eyes = []

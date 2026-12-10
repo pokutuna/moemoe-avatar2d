@@ -45,8 +45,8 @@ uv run $D/build/capture.py --set all   # ビューアの描画を headless で�
 | --- | --- |
 | `sources.py` | `out/frames/` (動画のフレーム)、`out/sources.json` (どのフレームをどの向きのキーにするか、瞳と口の位置のヒント) |
 | `layers.py` | `out/layers/<id>/` (base.jpg, pupils.png, glasses.png)、`out/layers.json` |
-| `bundle.py` | `out/bundle/` (ビューアが読む束。キーごとの絵と、隣り合うキーの組ごとのメッシュ) |
-| `capture.py` | `out/sheet-viewer-{basic,detail,tilt,pitch,sweep,sharp}.jpg` (pitch 以降は上下のキーがある束向け) |
+| `bundle.py` | `out/bundle/` (ビューアが読む束。キーごとの絵と、隣り合うキーの組ごとのメッシュ)。`--measure-yaw` でキーの yaw を絵の口と目の位置から測り直す (回転動画の回る速さが一定でないため。009 の README の 4) |
+| `capture.py` | `out/sheet-viewer-{basic,detail,tilt,pitch,sweep,between,sharp}.jpg` (pitch 以降は上下のキーがある束向け) |
 
 - 環境変数 `AVATAR_OUT=out/<name>` で出力先を変えられる (別のキャラ・服の束を並べて持つため)
 - 参照画像を差し替えて作り直す手順は [RUNBOOK.md](RUNBOOK.md)。眼鏡なしの絵では `--orbit` と `--orbit-ng` に同じ動画を渡す
@@ -67,6 +67,7 @@ uv run $D/build/capture.py --set all   # ビューアの描画を headless で�
 - 口はマイクの音量でも動かせる (`MicMouth`。jawOpen を音量で置き換える)
 
 カメラの入力源は MediaPipe の Tasks Vision を CDN から読み込む。**実際のカメラでは未確認** (headless 環境で確認したのはスライダーとまねの入力源だけ)。
+読み込む版は `@mediapipe/tasks-vision@0.10.21`。はじめ指定していた 0.10.22 は npm に正式版が無く (rc だけ)、CDN が 404 を返して「カメラを使えない: Failed to fetch dynamically imported module」になっていた (2026-12-11 に直した)。
 
 ## 描画
 

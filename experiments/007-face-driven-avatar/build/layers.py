@@ -131,7 +131,8 @@ def mouth_initial(img: np.ndarray, hint) -> np.ndarray | None:
     best, best_d = None, 1e9
     for i in range(1, len(st)):
         x, y, w, h, a = st[i]
-        if a < 300:
+        # 頭の輪郭やあごの線は外す (見上げた絵では口の近くを通り、外接矩形の中心が口の近くに来る)
+        if a < 300 or w > 0.45 * img.shape[1]:
             continue
         d = np.hypot(x + w / 2 - hint[0], y + h / 2 - hint[1])
         if d < best_d:
@@ -373,11 +374,23 @@ def erase(img: np.ndarray, mask: np.ndarray, grow: int) -> np.ndarray:
 # ---- main ----
 
 
+def flow_at(ga: np.ndarray, gb: np.ndarray, pts) -> np.ndarray:
+    """ga の点が gb でどこへ動いたか (LK)。追えなかった点は動かさない。
+
+    続きのフレームの間隔が広い (008 の格子のマスを直接つなぐなど) と、瞳や口が MAX_JUMP より大きく動く。
+    前の位置ではなく、動いた先の予想位置の近くを探す
+    """
+    pa = np.array(pts, np.float32).reshape(-1, 1, 2)
+    pb, st, _ = cv2.calcOpticalFlowPyrLK(ga, gb, pa, None, winSize=(61, 61), maxLevel=5)
+    return np.where(st.astype(bool)[..., None], pb, pa).reshape(-1, 2)
+
+
 def track_clip(clip: dict, ngs: dict, hints: dict, found: dict | None = None) -> dict:
     """クリップの順に瞳と口をたどる。戻り値は frame id → {"pupils": [mask|None, ...], "mouth": mask|None}。
 
     クリップに seed (先にたどった別のクリップのフレーム) があれば、そこで見つけた瞳と口の位置から始める。
     見失ったフレーム (まばたきなど) では、最後に見つけた位置を覚えたまま次のフレームを探す。
+    前の位置の近くに見つからないときは、前のフレームから LK で動いた先を予想し、その近くを探す (flow_at)。
     """
     out = {}
     eye_hints = [np.array(h, float) for h in hints["eyes"]]
@@ -394,33 +407,53 @@ def track_clip(clip: dict, ngs: dict, hints: dict, found: dict | None = None) ->
     prev_eyes = [None for _ in eye_hints]
     misses = [0 for _ in eye_hints]  # 続けて見失ったフレーム数。その分だけ探す範囲を広げる
     prev_mouth = None
+    prev_g = (
+        cv2.cvtColor(ngs[clip["seed"]], cv2.COLOR_BGR2GRAY)
+        if clip.get("seed") in ngs
+        else None
+    )
     for k, f in enumerate(clip["frames"]):
         img = ngs[f["id"]]
+        g = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
         found_cores = cores(img)
+
+        def pick(ref, near, taken):
+            if not found_cores:
+                return None
+            c = min(found_cores, key=lambda c: np.linalg.norm(c["center"] - ref))
+            if np.linalg.norm(c["center"] - ref) > near or any(c is x for x in taken):
+                return None
+            return c
+
         eyes = []
         for e, hint in enumerate(eye_hints):
             ref = prev_eyes[e]["center"] if prev_eyes[e] is not None else hint
             near = MAX_JUMP * min(3, 1 + misses[e]) if prev_eyes[e] is not None else 80
-            c = None
-            if found_cores:
-                c = min(found_cores, key=lambda c: np.linalg.norm(c["center"] - ref))
-                if np.linalg.norm(c["center"] - ref) > near:
-                    c = None
-            if c is not None and any(c is x for x in eyes):
-                c = None
+            c = pick(ref, near, eyes)
+            if c is None and prev_eyes[e] is not None and prev_g is not None:
+                # 前の位置の近くに無い: 動いた先の予想位置の近くを探す
+                c = pick(flow_at(prev_g, g, [ref])[0], MAX_JUMP, eyes)
             eyes.append(c)
             if c is not None:
                 prev_eyes[e] = c
                 misses[e] = 0
             else:
                 misses[e] += 1
-        mouth = (
-            mouth_follow(img, prev_mouth)
-            if prev_mouth is not None
-            else mouth_initial(img, mouth_hint)
-        )
+        mouth = None
+        if prev_mouth is not None:
+            mouth = mouth_follow(img, prev_mouth)
+            if mouth is None and prev_g is not None:
+                ys, xs = np.nonzero(prev_mouth)
+                c0 = [float(xs.mean()), float(ys.mean())]
+                (dx, dy), = flow_at(prev_g, g, [c0]) - c0
+                M = np.float32([[1, 0, dx], [0, 1, dy]])
+                moved = cv2.warpAffine(prev_mouth.astype(np.uint8), M, prev_mouth.shape[::-1]) > 0
+                mouth = mouth_follow(img, moved)
+        else:
+            mouth = mouth_initial(img, mouth_hint)
         if mouth is not None:
             prev_mouth = mouth
+        prev_g = g
         out[f["id"]] = {
             "pupils": [pupil_mask(img, c) if c is not None else None for c in eyes],
             "mouth": mouth,

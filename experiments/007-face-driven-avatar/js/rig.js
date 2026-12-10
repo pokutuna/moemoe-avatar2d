@@ -32,10 +32,26 @@ export async function loadBundle(url) {
       await Promise.all(jobs);
     }),
   );
-  for (const s of m.simplices) {
-    s.points = s.points.map((a) => Float32Array.from(a));
-    s.tris = Uint16Array.from(s.tris);
-  }
+  // 密なメッシュ (009 の densify.py) は points / tris を別のバイナリに置く:
+  // 点は 1/8 px の int16 (キー数 × 点数 × 2)、続けて三角形の頂点番号 uint16
+  await Promise.all(
+    m.simplices.map(async (s) => {
+      if (!s.mesh) {
+        s.points = s.points.map((a) => Float32Array.from(a));
+        s.tris = Uint16Array.from(s.tris);
+        return;
+      }
+      const r = await fetch(dir + s.mesh.src);
+      if (!r.ok) throw new Error(`${s.mesh.src}: ${r.status}`);
+      const buf = await r.arrayBuffer();
+      const n2 = s.mesh.n * 2;
+      const pts = new Int16Array(buf, 0, s.keys.length * n2);
+      s.points = s.keys.map((_, k) =>
+        Float32Array.from(pts.subarray(k * n2, (k + 1) * n2), (v) => v / 8),
+      );
+      s.tris = new Uint16Array(buf.slice(pts.byteLength), 0, s.mesh.nt);
+    }),
+  );
   const ys = m.keys.map((k) => k.pose[0]),
     ps = m.keys.map((k) => k.pose[1]);
   m.range = {
@@ -122,14 +138,18 @@ function blend(bundle, loc, get) {
   const items = [];
   loc.simplex.keys.forEach((k, i) => {
     const v = get(bundle.keys[k]);
-    if (v != null && loc.weights[i] > 1e-4) items.push({ v, w: loc.weights[i] });
+    if (v != null && loc.weights[i] > 1e-4)
+      items.push({ v, w: loc.weights[i] });
   });
   const sw = items.reduce((a, b) => a + b.w, 0);
   if (!items.length) return null;
   const mix = (f) => {
     const first = f(items[0].v);
-    if (typeof first === "number") return items.reduce((a, it) => a + f(it.v) * it.w, 0) / sw;
-    return first.map((_, j) => items.reduce((a, it) => a + f(it.v)[j] * it.w, 0) / sw);
+    if (typeof first === "number")
+      return items.reduce((a, it) => a + f(it.v) * it.w, 0) / sw;
+    return first.map(
+      (_, j) => items.reduce((a, it) => a + f(it.v)[j] * it.w, 0) / sw,
+    );
   };
   return { items, sw, mix };
 }
@@ -156,10 +176,21 @@ export function drawParts(ctx, bundle, loc, p, show) {
         w: eb.mix((e) => e.w),
         h: eb.mix((e) => e.h),
         // 重いキーから順に重ね、あとのものほど薄く: 結果は Σ w img / Σ w
-        imgs: [...eb.items].sort((a, b) => b.w - a.w).map((it) => ({ img: it.v.img, w: it.w })),
+        imgs: [...eb.items]
+          .sort((a, b) => b.w - a.w)
+          .map((it) => ({ img: it.v.img, w: it.w })),
       };
       ctx.globalAlpha = 1;
-      drawEye(ctx, e, i === 0 ? p.blinkL : p.blinkR, p.gazeX, p.gazeY, line, thick, Math.min(1, eb.sw * 1.5));
+      drawEye(
+        ctx,
+        e,
+        i === 0 ? p.blinkL : p.blinkR,
+        p.gazeX,
+        p.gazeY,
+        line,
+        thick,
+        Math.min(1, eb.sw * 1.5),
+      );
     }
   if (show.mouth && mb) {
     const m = {

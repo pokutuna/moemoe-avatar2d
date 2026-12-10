@@ -82,6 +82,18 @@ SETS = {
         (f"yaw 15 pitch {v:+g}", dict(yaw=15, pitch=v))
         for v in (0, 2.5, 5, 7.5, 10, 12.5, 15, 17.5, 20)
     ],
+    # キーとキーのちょうど間 (008 の 15° × 10° の格子なら全部が格子の中央)。二重の線が出やすい所
+    "between": [
+        (f"yaw {y:+g} pitch {p:+g}", dict(yaw=y, pitch=p))
+        for p in (15, 5, -5, -15)
+        for y in (-22.5, 7.5, 22.5)
+    ],
+    # between と同じ向きで、メッシュの穴 (捨てた三角形) を色で出す
+    "between-map": [
+        (f"yaw {y:+g} pitch {p:+g} 穴", dict(yaw=y, pitch=p, _map=True))
+        for p in (15, 5, -5, -15)
+        for y in (-22.5, 7.5, 22.5)
+    ],
     # 色の混ぜ方の鋭さ (_sharp) を変えて、キーの間の二重の線を比べる
     "sharp": [
         ("yaw 15 pitch +10 鋭さ 1", dict(yaw=15, pitch=10, _sharp=1)),
