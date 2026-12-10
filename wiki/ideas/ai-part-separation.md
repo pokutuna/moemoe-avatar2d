@@ -82,6 +82,7 @@ status: doing
 
 ## 関連
 
+- [動画で作って動画で消し、フレームは決まった手順で直す流れ](video-first-pipeline.md)
 - [AI でパーツを切り出すワークフロー](../research/ai-part-separation-workflows.md)
 - [目・口の部品と重ね順](face-parts-layering.md)
 - [おさげの揺れ](hair-sway-physics.md)
