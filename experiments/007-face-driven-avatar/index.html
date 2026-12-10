@@ -64,6 +64,23 @@
     <pre id="readout"></pre>
   </fieldset>
 </aside>
+<script>
+  // 映らないときに理由をページに出す (モジュールの読み込みに失敗しても動くよう、普通の script にする)
+  (() => {
+    const say = (msg) => {
+      const s = document.getElementById("status");
+      if (s && !s.textContent) s.textContent = msg;
+    };
+    if (location.protocol === "file:") {
+      say("ファイルを直接開くと動かない。リポジトリのルートで python3 -m http.server 8123 を実行し、http://localhost:8123/experiments/007-face-driven-avatar/ を開く");
+    }
+    addEventListener("error", (e) => say(`エラー: ${e.message || e.target?.src || e.type}`), true);
+    addEventListener("unhandledrejection", (e) => say(`エラー: ${e.reason?.message ?? e.reason}`));
+    setTimeout(() => {
+      if (!window.app?.renderer) say("ビューアが起動しない。ブラウザの開発者ツールのコンソールを見る (古い js が残っているなら強制再読み込み)");
+    }, 5000);
+  })();
+</script>
 <script type="module" src="js/main.js"></script>
 </body>
 </html>
