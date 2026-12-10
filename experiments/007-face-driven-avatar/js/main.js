@@ -1,0 +1,258 @@
+// ビューア: 入力源 → FaceFrame → Mapper → AvatarParams → キーの絵 → 変形して混ぜる → 仕上げ
+
+import { PARAMS, lerp } from "./params.js";
+import { Mapper } from "./mapper.js";
+import {
+  SliderSource,
+  EmulatorSource,
+  CameraSource,
+  MicMouth,
+} from "./sources.js";
+import { loadBundle, locate, drawParts, ponytailAt, neckAt } from "./rig.js";
+import { Renderer } from "./renderer.js";
+import { Ponytail } from "./ponytail.js";
+
+const $ = (id) => document.getElementById(id);
+const DEG = Math.PI / 180;
+
+// ---- スライダー (入力源 slider の値) ----
+const SLIDERS = [
+  ["yaw", "左右の向き (度)", -60, 60, 1, 0],
+  ["pitch", "上下の向き (度)", -20, 20, 1, 0],
+  ["roll", "傾き (度)", -20, 20, 1, 0],
+  ["blinkL", "まばたき 画面左の目", 0, 1, 0.01, 0],
+  ["blinkR", "まばたき 画面右の目", 0, 1, 0.01, 0],
+  ["jaw", "口の開き (jawOpen)", 0, 0.7, 0.01, 0],
+  ["pucker", "すぼめ (mouthPucker)", 0, 1, 0.01, 0],
+  ["gazeX", "視線 左右", -1, 1, 0.01, 0],
+  ["gazeY", "視線 上下", -1, 1, 0.01, 0],
+];
+const sliderBox = $("sliders");
+for (const [id, label, min, max, step, val] of SLIDERS) {
+  const l = document.createElement("label");
+  l.innerHTML = `<span>${label} <output id="${id}V"></output></span><input id="${id}" type="range" min="${min}" max="${max}" step="${step}" value="${val}">`;
+  sliderBox.append(l);
+  const inp = l.querySelector("input");
+  const show = () => ($(`${id}V`).textContent = inp.value);
+  inp.addEventListener("input", show);
+  inp.addEventListener("dblclick", () => ((inp.value = val), show()));
+  show();
+}
+const sliderValue = (id) => Number($(id).value);
+
+// ---- 状態 ----
+const app = {
+  bundle: null,
+  renderer: null,
+  mapper: new Mapper(),
+  sources: {
+    emulator: new EmulatorSource(),
+    slider: new SliderSource(sliderValue),
+    camera: null,
+  },
+  source: null,
+  mic: null,
+  tail: new Ponytail(),
+  frame: null,
+  params: null,
+  last: 0,
+  fps: 0,
+};
+window.app = app; // デバッグ用
+
+const show = () => ({ eyes: true, mouth: true });
+
+async function setSource(name) {
+  $("status").textContent = "";
+  if (name === "camera" && !app.sources.camera) {
+    $("status").textContent = "カメラと顔のモデルを読み込み中…";
+    const cam = new CameraSource($("video"));
+    try {
+      await cam.start();
+      app.sources.camera = cam;
+      $("video").hidden = false;
+      $("status").textContent = "正面を向いて「いまを正面にする」を押す";
+    } catch (e) {
+      $("status").textContent = `カメラを使えない: ${e.message}`;
+      $("source").value = app.source?.name ?? "emulator";
+      return;
+    }
+  }
+  app.source = app.sources[name];
+  // スライダーは手で動かすとき以外はなめらかにする
+  app.mapper.opts.smoothing = name !== "slider";
+  app.mapper.opts.mirror = $("mirror").checked && name === "camera";
+}
+
+// 瞳と口を描く透明なキャンバス (画面の座標)
+const parts = document.createElement("canvas");
+
+/** 単体のキーの値を重みで混ぜる (f は key → [x, y] | null) */
+function blendKeys(loc, f) {
+  let sw = 0,
+    x = 0,
+    y = 0;
+  loc.simplex.keys.forEach((k, i) => {
+    const w = loc.weights[i],
+      v = f(app.bundle.keys[k]);
+    if (!v || w <= 0) return;
+    sw += w;
+    x += v[0] * w;
+    y += v[1] * w;
+  });
+  return sw > 0 ? [x / sw, y / sw] : null;
+}
+
+function headEllipse(loc) {
+  const S = app.bundle.size;
+  const eyes = blendKeys(loc, (k) => {
+    const es = k.eyes.filter(Boolean);
+    if (!es.length) return null;
+    return [
+      es.reduce((a, e) => a + e.center[0], 0) / es.length,
+      es.reduce((a, e) => a + e.center[1], 0) / es.length,
+    ];
+  }) ?? [S / 2, S / 2];
+  const mouth = blendKeys(loc, (k) => k.mouth && k.mouth.mid) ?? [
+    S / 2,
+    S * 0.69,
+  ];
+  const ry = Math.max(80, (mouth[1] - eyes[1]) * 1.9);
+  return {
+    c: [lerp(eyes[0], mouth[0], 0.5), lerp(eyes[1], mouth[1], 0.3)],
+    r: [ry * 1.25, ry],
+  };
+}
+
+function rotateAround(p, c, a) {
+  const s = Math.sin(a),
+    co = Math.cos(a),
+    dx = p[0] - c[0],
+    dy = p[1] - c[1];
+  return [c[0] + co * dx - s * dy, c[1] + s * dx + co * dy];
+}
+
+function frame(now) {
+  requestAnimationFrame(frame);
+  const B = app.bundle;
+  if (!B || !app.source) return;
+  const dt = app.last ? (now - app.last) / 1000 : 0;
+  app.last = now;
+  if (dt > 0) app.fps = lerp(app.fps, 1 / dt, 0.05);
+
+  // 入力 → 値
+  let f = app.source.read(now);
+  if (app.mic) f = app.mic.apply(f);
+  app.frame = f;
+  const p = app.mapper.map(f);
+  app.params = p;
+
+  // 向き → 単体と重み → 瞳と口
+  const loc = locate(B, p.yaw, p.pitch);
+  const keys = loc.simplex.keys.map((k) => B.keys[k]);
+  const masks = keys.map((key, i) =>
+    $("ponytail").checked && key.ponytail && loc.weights[i] > 1e-4 ? key.ponytail.img : null,
+  );
+  drawParts(parts.getContext("2d"), B, loc, p, show());
+
+  // 首の付け根 (roll の軸)。口の中央から下へ (あごの下)
+  const mouth = neckAt(B, loc);
+  const neck = [mouth[0], mouth[1] + B.size * 0.15];
+  const roll = p.roll * DEG;
+  let tail = null;
+  const t = $("ponytail").checked ? ponytailAt(B, loc) : null;
+  if (t) {
+    const rootOnScreen = rotateAround(t.root, neck, roll);
+    const len = Math.hypot(t.tip[0] - t.root[0], t.tip[1] - t.root[1]);
+    app.tail.step(rootOnScreen[0], len, roll, dt);
+    tail = { ...t, th1: app.tail.th1, th2: app.tail.th2 };
+  }
+  app.renderer.draw({
+    simplex: loc.simplex,
+    weights: loc.weights,
+    keys,
+    parts,
+    glasses: $("glasses").checked,
+    masks,
+    tail,
+    roll,
+    neck,
+    pitch:
+      $("pitchApprox").checked && !B.hasPitch ? p.pitch / PARAMS.pitch.max : 0,
+    head: headEllipse(loc),
+    showMap: $("showMap").checked,
+    warp: $("warp").checked,
+  });
+
+  // 表示
+  if (Math.floor(now / 100) !== Math.floor((now - dt * 1000) / 100)) {
+    const keys = loc.simplex.keys
+      .map((k, i) => `${B.keys[k].pose[0]}°×${loc.weights[i].toFixed(2)}`)
+      .join(" + ");
+    $("readout").textContent =
+      Object.entries(p)
+        .map(([k, v]) => `${k.padEnd(10)} ${v.toFixed(2).padStart(7)}`)
+        .join("\n") +
+      `\n\nキー       ${keys}\nおさげ     ${tail ? (tail.th1 / DEG).toFixed(1) + "° / " + (tail.th2 / DEG).toFixed(1) + "°" : "-"}` +
+      `\nfps        ${app.fps.toFixed(0)}`;
+  }
+}
+
+async function main() {
+  try {
+    // ?bundle=out/<名前>/bundle/manifest.json で別のキャラ・服の束を開く
+    const url = new URLSearchParams(location.search).get("bundle") ?? "out/bundle/manifest.json";
+    app.bundle = await loadBundle(url);
+  } catch (e) {
+    $("status").textContent =
+      `バンドルを読めない (build/bundle.py を先に実行): ${e.message}`;
+    return;
+  }
+  const B = app.bundle;
+  parts.width = parts.height = B.size;
+  const cv = $("view");
+  cv.width = cv.height = B.size;
+  app.renderer = new Renderer(cv, B.size);
+  app.mapper.setRange({ yaw: B.range.yaw });
+  $("yaw").min = B.range.yaw[0];
+  $("yaw").max = B.range.yaw[1];
+  $("info").textContent =
+    `キー ${B.keys.length} 枚 (yaw ${B.range.yaw.join("〜")}°${B.hasPitch ? `, pitch ${B.range.pitch.join("〜")}°` : ""})`;
+  if (B.hasPitch) $("pitchApprox").closest("label").hidden = true;
+
+  const gain = () => (app.tail.opts.gain = Number($("tailGain").value));
+  $("tailGain").addEventListener("input", gain);
+  gain();
+  $("source").addEventListener("change", (e) => setSource(e.target.value));
+  $("mirror").addEventListener("change", () => setSource($("source").value));
+  $("calibrate").addEventListener("click", () =>
+    app.mapper.calibrate(app.frame),
+  );
+  $("talk").addEventListener(
+    "change",
+    (e) => (app.sources.emulator.talk = e.target.checked),
+  );
+  $("amount").addEventListener(
+    "input",
+    (e) => (app.sources.emulator.amount = Number(e.target.value)),
+  );
+  $("mic").addEventListener("change", async (e) => {
+    if (e.target.checked) {
+      const m = new MicMouth();
+      try {
+        await m.start();
+        app.mic = m;
+      } catch (err) {
+        $("status").textContent = `マイクを使えない: ${err.message}`;
+        e.target.checked = false;
+      }
+    } else {
+      app.mic?.stop?.();
+      app.mic = null;
+    }
+  });
+  await setSource($("source").value);
+  requestAnimationFrame(frame);
+}
+
+main();

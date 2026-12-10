@@ -1,0 +1,7 @@
+How the reference pictures align with the target video — Picture 1 (from Shot 1) aligns with the 0.00-second mark of the target video.
+
+integrated_multimodal_description: [Shot 1] 2D-animated, flat-color cartoon illustration with thick black outlines on a plain white background, static shot, bust-up framing of a girl with brown hair, thin black glasses and a pink shirt. She keeps the same gentle closed-mouth smile and her eyes stay open the whole time. During the first 3 seconds she slowly tilts only her head downward, lowering her chin to look down toward the floor, about 25 degrees. Her head does not turn left or right, and her shoulders, neck base and body stay perfectly still. During the last 2 seconds she holds the downward pose without any movement. The camera does not move, zoom or pan. The line art, colors and proportions stay exactly as in the picture.
+
+overall_soundscape: silence.
+
+non_diegetic_music: none.

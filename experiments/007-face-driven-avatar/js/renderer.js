@@ -1,0 +1,326 @@
+// WebGL2 の描画。フレームバッファに次の順で重ねてから、仕上げで画面に出す。
+//
+// 1. 下地: 単体のキーの下地 (瞳・口・眼鏡を消した絵) を、対応点メッシュで今の向きの形に寄せて重みで混ぜる。
+//    頂点 = Σ w_k P_k、各キーの絵は P_k の位置から引く。メッシュから捨てた三角形の穴は、先に敷いた単純な重ね合わせで埋まる
+// 2. 瞳と口: rig.drawParts が画面の座標で描いた透明なキャンバスを重ねる
+// 3. 眼鏡: 各キーの眼鏡の層を 1 と同じメッシュで寄せて重ねる。瞳より手前なので、まばたきで枠が欠けない
+// 4. 仕上げ: 出力の画素から元の画素を引く逆写像を 3 つ重ねる
+//    - roll: 頭 (あごより上とおさげ) を首の付け根を軸に回す
+//    - pitch (近似): 上下のキーが無いとき、顔の中ほどを上下にずらす (球の表面が回るように中心ほど大きく)
+//    - おさげ: 005 と同じ 2 段のばね
+//
+// キーの下地と眼鏡はキーごとに一度だけ GPU に送る。毎フレーム送るのは 2 のキャンバスだけ
+
+const VS_MESH = `#version 300 es
+in vec2 a0; in vec2 a1; in vec2 a2;
+uniform vec3 w; uniform float size;
+out vec2 p0; out vec2 p1; out vec2 p2;
+void main() {
+  vec2 p = w.x * a0 + w.y * a1 + w.z * a2;
+  p0 = a0; p1 = a1; p2 = a2;
+  gl_Position = vec4(p.x / size * 2.0 - 1.0, 1.0 - p.y / size * 2.0, 0.0, 1.0);
+}`;
+// キーの絵は r_k (x, y, w, h) の範囲に置かれた画像。範囲の外は透明。色は透明度を掛けて混ぜる
+const SAMPLE = `
+uniform sampler2D t0, t1, t2; uniform vec3 w; uniform vec4 r0, r1, r2;
+vec4 at(sampler2D t, vec4 r, vec2 p) {
+  vec2 uv = (p - r.xy) / r.zw;
+  if (any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0)))) return vec4(0.0);
+  vec4 c = texture(t, uv);
+  return vec4(c.rgb * c.a, c.a);
+}
+vec4 mixKeys(vec2 q0, vec2 q1, vec2 q2) {
+  vec4 s = w.x * at(t0, r0, q0) + w.y * at(t1, r1, q1) + w.z * at(t2, r2, q2);
+  return s.a > 1e-4 ? vec4(s.rgb / s.a, s.a) : vec4(0.0);
+}`;
+const FS_MESH = `#version 300 es
+precision highp float;
+in vec2 p0; in vec2 p1; in vec2 p2;
+${SAMPLE}
+out vec4 color;
+void main() { color = mixKeys(p0, p1, p2); }`;
+const VS_QUAD = `#version 300 es
+in vec2 pos; out vec2 uv;
+void main() { uv = vec2(pos.x * 0.5 + 0.5, 0.5 - pos.y * 0.5); gl_Position = vec4(pos, 0.0, 1.0); }`;
+// 全面に敷く単純な重ね合わせ (メッシュの穴埋め)
+const FS_FILL = `#version 300 es
+precision highp float;
+in vec2 uv; uniform float size;
+${SAMPLE}
+out vec4 color;
+uniform float tint;
+void main() { vec2 p = uv * size; color = mixKeys(p, p, p); color.rgb = mix(color.rgb, vec3(1.0, 0.0, 1.0), tint * 0.5); }`;
+const FS_COPY = `#version 300 es
+precision highp float;
+in vec2 uv; uniform sampler2D img; out vec4 color;
+void main() { color = texture(img, uv); }`;
+const FS_POST = `#version 300 es
+precision highp float;
+in vec2 uv; out vec4 color;
+uniform sampler2D img, m0, m1, m2;
+uniform vec3 w; uniform float size;
+uniform float hasTail, th1, th2; uniform vec2 root, tip;
+uniform float roll; uniform vec2 neck;
+uniform float pitch; uniform vec2 headC; uniform vec2 headR;
+uniform float showMap;
+
+float tailMask(vec2 q) {
+  vec2 t = q / size;
+  return (w.x * texture(m0, t).r + w.y * texture(m1, t).r + w.z * texture(m2, t).r) * hasTail;
+}
+// 頭の重み: あごより上は 1、首の下で 0 へ。高さだけで決める (おさげの範囲で分けると境目で絵が裂ける)。
+// おさげは付け根が頭と回り、毛先は回らないので、重力で垂れるように曲がる
+float headW(vec2 q) {
+  return smoothstep(neck.y + 40.0, neck.y - 60.0, q.y);
+}
+mat2 rot(float a) { float c = cos(a), s = sin(a); return mat2(c, s, -s, c); }
+
+void main() {
+  vec2 p = vec2(uv.x, uv.y) * size;
+  // roll (逆写像): q = neck + R(-a h(q)) (p - neck) を数回くり返す
+  vec2 q = p;
+  for (int i = 0; i < 4; i++) q = neck + rot(-roll * headW(q)) * (p - neck);
+  // pitch (近似): 顔の楕円の中ほどほど大きく上下にずらす。上を向くと中身が上へ動く
+  vec2 d = (q - headC) / headR;
+  float r2 = dot(d, d);
+  if (r2 < 1.0) q.y += pitch * headR.y * 0.2 * (1.0 - r2) * smoothstep(neck.y, neck.y - 60.0, q.y);
+  // おさげ (005): 重みは引いてくる元の位置のマスクで決める
+  vec2 td = tip - root;
+  float r = clamp(dot(q - root, td) / dot(td, td), 0.0, 1.0);
+  float a = th1 * smoothstep(0.0, 0.6, r) + th2 * smoothstep(0.35, 1.0, r);
+  vec2 q0 = q;
+  float m = tailMask(q);
+  for (int i = 0; i < 5; i++) { q = root + rot(a * m) * (q0 - root); m = tailMask(q); }
+  color = texture(img, vec2(q.x / size, 1.0 - q.y / size));
+  if (showMap > 0.5) color.rgb = mix(color.rgb, vec3(1.0, 0.0, 0.0), 0.5 * m * r);
+}`;
+
+export class Renderer {
+  constructor(canvas, size) {
+    const gl = canvas.getContext("webgl2", {
+      premultipliedAlpha: false,
+      preserveDrawingBuffer: true,
+    });
+    if (!gl) throw new Error("WebGL2 が使えない");
+    this.gl = gl;
+    this.size = size;
+    this.mesh = this.program(VS_MESH, FS_MESH);
+    this.fill = this.program(VS_QUAD, FS_FILL);
+    this.copy = this.program(VS_QUAD, FS_COPY);
+    this.post = this.program(VS_QUAD, FS_POST);
+    this.quad = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.quad);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
+    this.maskTex = [0, 1, 2].map(() => this.texture(1, 1));
+    this.maskSrc = [];
+    this.blank = this.texture(1, 1);
+    this.partsTex = this.texture(size, size);
+    this.target = this.texture(size, size);
+    this.fbo = gl.createFramebuffer();
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.fbo);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, this.target, 0);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    this.vaos = new Map();
+    this.keyTex = new Map();
+  }
+
+  program(vs, fs) {
+    const gl = this.gl;
+    const sh = (type, src) => {
+      const s = gl.createShader(type);
+      gl.shaderSource(s, src);
+      gl.compileShader(s);
+      if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
+      return s;
+    };
+    const p = gl.createProgram();
+    gl.attachShader(p, sh(gl.VERTEX_SHADER, vs));
+    gl.attachShader(p, sh(gl.FRAGMENT_SHADER, fs));
+    gl.linkProgram(p);
+    if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
+    const U = new Proxy({}, { get: (c, n) => (n in c ? c[n] : (c[n] = gl.getUniformLocation(p, n))) });
+    return { p, U };
+  }
+
+  texture(w, h, src) {
+    const gl = this.gl,
+      t = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, t);
+    if (src) gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, src);
+    else gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+    for (const [k, v] of [
+      [gl.TEXTURE_MIN_FILTER, gl.LINEAR],
+      [gl.TEXTURE_MAG_FILTER, gl.LINEAR],
+      [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE],
+      [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE],
+    ])
+      gl.texParameteri(gl.TEXTURE_2D, k, v);
+    return t;
+  }
+
+  upload(tex, src) {
+    const gl = this.gl;
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, src);
+  }
+
+  /** キーの下地と眼鏡のテクスチャ (初めて使うときに作る) */
+  keyTextures(key) {
+    let t = this.keyTex.get(key);
+    if (t) return t;
+    const S = this.size;
+    t = {
+      base: this.texture(0, 0, key.baseImg),
+      baseRect: [0, 0, S, S],
+      glasses: key.glasses ? this.texture(0, 0, key.glasses.img) : null,
+      glassesRect: key.glasses
+        ? [key.glasses.rect[0], key.glasses.rect[1], key.glasses.img.width, key.glasses.img.height]
+        : [0, 0, 1, 1],
+    };
+    this.keyTex.set(key, t);
+    return t;
+  }
+
+  /** 単体ごとの頂点配列 (3 キー分の位置)。2 キーの単体は 3 つめに 1 つめを入れ、重み 0 で使う */
+  vao(simplex) {
+    if (this.vaos.has(simplex)) return this.vaos.get(simplex);
+    const gl = this.gl,
+      v = gl.createVertexArray();
+    gl.bindVertexArray(v);
+    const pts = [0, 1, 2].map((i) => simplex.points[Math.min(i, simplex.points.length - 1)]);
+    pts.forEach((arr, i) => {
+      const b = gl.createBuffer();
+      gl.bindBuffer(gl.ARRAY_BUFFER, b);
+      gl.bufferData(gl.ARRAY_BUFFER, arr, gl.STATIC_DRAW);
+      const loc = gl.getAttribLocation(this.mesh.p, `a${i}`);
+      gl.enableVertexAttribArray(loc);
+      gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
+    });
+    const ib = gl.createBuffer();
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ib);
+    gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, simplex.tris, gl.STATIC_DRAW);
+    gl.bindVertexArray(null);
+    const rec = { v, n: simplex.tris.length };
+    this.vaos.set(simplex, rec);
+    return rec;
+  }
+
+  /** layer: "base" | "glasses" */
+  bindKeys(prog, keys, w, layer) {
+    const gl = this.gl;
+    for (let i = 0; i < 3; i++) {
+      const t = w[i] > 0 && keys[i] ? this.keyTextures(keys[i]) : null;
+      gl.activeTexture(gl.TEXTURE0 + i);
+      gl.bindTexture(gl.TEXTURE_2D, (t && t[layer]) || this.blank);
+      gl.uniform1i(prog.U[`t${i}`], i);
+      gl.uniform4f(prog.U[`r${i}`], ...(t ? t[`${layer}Rect`] : [0, 0, 1, 1]));
+    }
+    gl.uniform3f(prog.U.w, w[0], w[1], w[2]);
+    gl.uniform1f(prog.U.size, this.size);
+  }
+
+  quadDraw(prog) {
+    const gl = this.gl;
+    gl.bindVertexArray(null);
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.quad);
+    const loc = gl.getAttribLocation(prog.p, "pos");
+    gl.enableVertexAttribArray(loc);
+    gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+  }
+
+  meshDraw(simplex) {
+    const gl = this.gl;
+    const { v, n } = this.vao(simplex);
+    gl.bindVertexArray(v);
+    gl.drawElements(gl.TRIANGLES, n, gl.UNSIGNED_SHORT, 0);
+    gl.bindVertexArray(null);
+  }
+
+  /**
+   * @param {object} f  { simplex, weights, keys[] (単体のキー), parts (瞳と口のキャンバス), glasses (bool),
+   *   masks[] (キーのおさげ画像 or null), tail: {root, tip, th1, th2} | null, roll (rad), neck,
+   *   pitch (-1〜1), head: {c, r}, showMap, warp }
+   */
+  draw(f) {
+    const gl = this.gl,
+      S = this.size;
+    const w = [...f.weights, 0, 0].slice(0, 3);
+    const keys = [...f.keys, null, null].slice(0, 3);
+
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.fbo);
+    gl.viewport(0, 0, S, S);
+    gl.disable(gl.BLEND);
+    gl.clearColor(1, 1, 1, 1);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    // 1. 下地
+    gl.useProgram(this.fill.p);
+    this.bindKeys(this.fill, keys, w, "base");
+    gl.uniform1f(this.fill.U.tint, f.showMap && f.warp ? 1 : 0); // メッシュの穴を見えるように
+    this.quadDraw(this.fill);
+    if (f.warp) {
+      gl.useProgram(this.mesh.p);
+      this.bindKeys(this.mesh, keys, w, "base");
+      this.meshDraw(f.simplex);
+    }
+    gl.enable(gl.BLEND);
+    gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+    // 2. 瞳と口
+    this.upload(this.partsTex, f.parts);
+    gl.useProgram(this.copy.p);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, this.partsTex);
+    gl.uniform1i(this.copy.U.img, 0);
+    this.quadDraw(this.copy);
+    // 3. 眼鏡
+    if (f.glasses) {
+      if (f.warp) {
+        gl.useProgram(this.mesh.p);
+        this.bindKeys(this.mesh, keys, w, "glasses");
+        this.meshDraw(f.simplex);
+      } else {
+        gl.useProgram(this.fill.p);
+        this.bindKeys(this.fill, keys, w, "glasses");
+        gl.uniform1f(this.fill.U.tint, 0);
+        this.quadDraw(this.fill);
+      }
+    }
+    gl.disable(gl.BLEND);
+
+    // 4. 仕上げ
+    // おさげのマスクは変わったときだけ送る。重みは見えているキーだけで配り直す
+    f.masks.forEach((m, i) => {
+      if (m && this.maskSrc[i] !== m) this.upload(this.maskTex[i], m);
+      this.maskSrc[i] = m;
+    });
+    const mw = w.map((x, i) => (f.masks[i] ? x : 0));
+    const ms = mw.reduce((a, b) => a + b, 0) || 1;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.viewport(0, 0, gl.canvas.width, gl.canvas.height);
+    const P = this.post;
+    gl.useProgram(P.p);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, this.target);
+    gl.uniform1i(P.U.img, 0);
+    for (let i = 0; i < 3; i++) {
+      gl.activeTexture(gl.TEXTURE1 + i);
+      gl.bindTexture(gl.TEXTURE_2D, f.masks[i] ? this.maskTex[i] : this.blank);
+      gl.uniform1i(P.U[`m${i}`], 1 + i);
+    }
+    gl.uniform3f(P.U.w, mw[0] / ms, mw[1] / ms, mw[2] / ms);
+    gl.uniform1f(P.U.size, S);
+    const t = f.tail;
+    gl.uniform1f(P.U.hasTail, t ? 1 : 0);
+    gl.uniform2f(P.U.root, ...(t ? t.root : [0, 0]));
+    gl.uniform2f(P.U.tip, ...(t ? t.tip : [0, 1]));
+    gl.uniform1f(P.U.th1, t ? t.th1 : 0);
+    gl.uniform1f(P.U.th2, t ? t.th2 : 0);
+    gl.uniform1f(P.U.roll, f.roll);
+    gl.uniform2f(P.U.neck, ...f.neck);
+    gl.uniform1f(P.U.pitch, f.pitch);
+    gl.uniform2f(P.U.headC, ...f.head.c);
+    gl.uniform2f(P.U.headR, ...f.head.r);
+    gl.uniform1f(P.U.showMap, f.showMap ? 1 : 0);
+    this.quadDraw(P);
+  }
+}

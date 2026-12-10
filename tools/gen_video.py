@@ -33,6 +33,11 @@ def main() -> None:
     ap.add_argument(
         "-i", "--image", action="append", default=[], help="参照画像 (複数可)"
     )
+    ap.add_argument("--first-frame", help="先頭フレームに固定する画像 (frame_images)")
+    ap.add_argument("--last-frame", help="末尾フレームに固定する画像 (frame_images)")
+    ap.add_argument(
+        "--no-audio", action="store_true", help="generate_audio: false を送る"
+    )
     ap.add_argument("-m", "--model", default=DEFAULT_MODEL)
     ap.add_argument("--aspect-ratio")
     ap.add_argument("--resolution")
@@ -50,7 +55,12 @@ def main() -> None:
     urls = [v for v in args.video if v.startswith("https://")]
     videos = [Path(p) for p in args.video if not p.startswith("https://")]
     images = [Path(p) for p in args.image]
-    for p in videos + images:
+    frames = [
+        (Path(p), kind)
+        for p, kind in ((args.first_frame, "first_frame"), (args.last_frame, "last_frame"))
+        if p
+    ]
+    for p in videos + images + [f for f, _ in frames]:
         if not p.is_file():
             sys.exit(f"入力が見つかりません: {p}")
 
@@ -65,11 +75,19 @@ def main() -> None:
     ]
     if refs:
         body["input_references"] = refs
+    if frames:
+        body["frame_images"] = [
+            {"type": "image_url", "image_url": {"url": genlib.data_url(p)}, "frame_type": k}
+            for p, k in frames
+        ]
+    if args.no_audio:
+        body["generate_audio"] = False
 
     if args.dry_run:
         shown = {
             **body,
             "input_references": urls + [genlib.rel(p) for p in videos + images],
+            "frame_images": [f"{k}: {genlib.rel(p)}" for p, k in frames],
         }
         print(json.dumps(shown, ensure_ascii=False, indent=2))
         return
@@ -101,10 +119,11 @@ def main() -> None:
         "params": {
             k: v
             for k, v in body.items()
-            if k not in ("model", "prompt", "input_references")
+            if k not in ("model", "prompt", "input_references", "frame_images")
         },
         "inputs": [{"url": u} for u in urls]
-        + [genlib.describe_input(p) for p in videos + images],
+        + [genlib.describe_input(p) for p in videos + images]
+        + [{**genlib.describe_input(p), "frame_type": k} for p, k in frames],
         "outputs": files,
         "status": job["status"],
         "error": job.get("error"),

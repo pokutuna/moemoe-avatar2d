@@ -3,9 +3,11 @@ type: Idea
 title: AI でパーツを切り出す実験
 description: 画像編集モデルに部品を消させて下の層を作り、元の絵との差で部品を切る (案 A)。Qwen Image 3 は回転動画の 7 角度で眼鏡・おさげ・目を指示どおり消せた。眼鏡と目をまとめて消すと下の層が角度間で揃う。眼鏡は差分で切ると欠けるので「眼鏡だけ」を描かせて位置合わせすると欠けない (つるの重ね順が課題)。下の層をつないで動かすと、AI 由来の食い違いは画面の 1〜2% で、20° おきのモーフィングそのものの粗さより小さかった。回転動画をまるごと動画編集 (FLUX Video Edit) に入れると、全フレームで眼鏡だけが消えた
 tags: [segmentation, image-generation, openrouter]
-timestamp: 2026-10-14T03:50:00+09:00
+timestamp: 2026-12-10T21:45:00+09:00
 resource: experiments/006-ai-part-removal/
 sources:
+  - wiki/notes/20261210-face-driven-avatar.md
+  - experiments/007-face-driven-avatar/README.md
   - experiments/006-ai-part-removal/README.md
 status: doing
 ---
@@ -72,11 +74,20 @@ status: doing
 
 詳細は `experiments/006-ai-part-removal/README.md`。
 
+## 眼鏡を消した動画から層を作った (2026-12-10)
+
+[記録 (2026-12-10)](../notes/20261210-face-driven-avatar.md) の 007。上の「次」の 3 つめを試した。
+
+- FLUX Video Edit で眼鏡を消した回転動画 (73 フレーム、元と同じフレーム数) を、フレームごとに元の動画へ平行移動で合わせ、差で眼鏡の層を取れた
+- 瞳と接する枠は差に出ず欠けるので、眼鏡だけのマスクの上で切れた端を結んで補った
+- 瞳と口は眼鏡なしのフレームから拾い、消して土台にした (inpaint)。25 キーで土台・瞳・眼鏡・口がそろった
+- 参照画像を差し替えて同じ流れを作り直す手順: `experiments/007-face-driven-avatar/RUNBOOK.md`
+
 ## 次
 
 - 下の層 + 目の部品 + 眼鏡の部品を重ねて、元の絵と見比べる
 - 眼鏡が別物になる失敗 (1/7) への対策。数回引いて、差分で切った線と一番重なるものを選ぶなど
-- 眼鏡を消した動画から目を inpaint で消し、下の層の動画にする。眼鏡の部品は元の動画との差で切れるか
+- 眼鏡を消した動画から目を inpaint で消し、下の層の動画にする。眼鏡の部品は元の動画との差で切れるか → 2026-12-10 に試した (上記)
 - おさげも動画編集で消せるか (隠れた首・肩を描き足す必要がある)。だめなら Runway Aleph 2 (OpenRouter にある、3 秒で約 $0.84)
 - 分けたおさげと下の層で、[005 の揺れ](hair-sway-physics.md) の「肩ごと揺れて見える」問題が消えるか
 

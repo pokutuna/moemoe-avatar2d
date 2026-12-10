@@ -1,0 +1,460 @@
+# /// script
+# requires-python = ">=3.12,<3.14"
+# dependencies = ["numpy", "opencv-python", "scikit-image"]
+# ///
+"""各キーのフレームを、土台・瞳・眼鏡の層と、口の基準点に分ける。
+
+入力は sources.json の各フレームの 2 枚: 元の絵 (orig) と、動画編集で眼鏡を消した絵 (ng)。
+
+1. ng を orig に平行移動で合わせる
+2. 眼鏡: orig と ng の色が違い、orig で暗い所。瞳と重なっていた枠は差に出ないので、
+   切れた枠の端どうしを曲線で結んで補う (眼鏡だけのマスクの上で端を探すので、004 のように髪の線と取り違えない)
+3. 瞳: ng で「線より太い黒」(004 と同じ)。眼鏡が無いので枠を巻き込まない
+4. 口: ng で暗い線のかたまり (003 と同じ)
+5. 土台: ng から瞳と口を inpaint で消したもの
+
+眼鏡は瞳より手前の層になる。まばたきで瞳を消しても枠は眼鏡の層に残る。
+
+例:
+  uv run experiments/007-face-driven-avatar/build/layers.py
+"""
+
+from __future__ import annotations
+
+import argparse
+from collections import deque
+
+import cv2
+import numpy as np
+from skimage.morphology import skeletonize
+
+from common import (
+    DARK,
+    OUT,
+    crop_rgba,
+    dark_mask,
+    disk,
+    gray,
+    load_json,
+    read,
+    save_json,
+    align_to,
+)
+
+CORE = 9  # 線の半径 (約 7.5) より大きい
+OPEN = 19  # 線の太さより大きい円
+MAX_JUMP = 40
+GLASS_DE = 18  # 眼鏡とみなす色差 (Lab)
+
+
+# ---- 瞳 (004 と同じ考え方) ----
+
+
+def cores(img: np.ndarray) -> list[dict]:
+    d = cv2.distanceTransform(dark_mask(img), cv2.DIST_L2, 5)
+    core = cv2.morphologyEx(
+        (d > CORE).astype(np.uint8), cv2.MORPH_CLOSE, np.ones((9, 9), np.uint8)
+    )
+    n, lab, st, cen = cv2.connectedComponentsWithStats(core, 8)
+    return [{"center": cen[i], "mask": lab == i} for i in range(1, n) if st[i][4] >= 60]
+
+
+def pupil_mask(img: np.ndarray, core: dict) -> np.ndarray:
+    """core を含む暗いかたまりを、ハイライトの穴を埋めて凸包にする。
+
+    眼鏡を消した絵では瞳は他の線から離れているので、かたまりがそのまま瞳になる。
+    髪や輪郭の線とつながって大きすぎるときだけ、004 と同じく太い所だけ残す (OPEN)。
+    """
+    dm = fill_holes(dark_mask(img), 600)  # 瞳のハイライト
+    n, lab, st, _ = cv2.connectedComponentsWithStats(dm, 8)
+    ids = np.unique(lab[core["mask"]])
+    ids = ids[ids != 0]
+    cys, cxs = np.nonzero(core["mask"])
+    core_size = max(np.ptp(cxs), np.ptp(cys)) + 2 * CORE
+    m = None
+    if len(ids) == 1:
+        x, y, w, h, _ = st[ids[0]]
+        if max(w, h) < 2.2 * core_size:
+            m = lab == ids[0]
+    if m is None:
+        blobs = cv2.morphologyEx(dm, cv2.MORPH_OPEN, disk(OPEN))
+        n, lab = cv2.connectedComponents(blobs, connectivity=8)
+        hit = set(np.unique(lab[core["mask"]])) - {0}
+        m = np.isin(lab, list(hit)) if hit else core["mask"]
+    ys, xs = np.nonzero(m)
+    hull = cv2.convexHull(np.stack([xs, ys], 1).astype(np.int32))
+    filled = np.zeros(m.shape, np.uint8)
+    cv2.fillConvexPoly(filled, hull, 1)
+    return filled.astype(bool)
+
+
+def fill_holes(m: np.ndarray, max_area: int) -> np.ndarray:
+    """m の中の小さな穴 (max_area 未満) を埋める。"""
+    inv = (1 - m).astype(np.uint8)
+    n, lab, st, _ = cv2.connectedComponentsWithStats(inv, 4)
+    small = np.zeros(n, bool)
+    small[1:] = st[1:, 4] < max_area
+    out = m.copy()
+    out[small[lab]] = 1
+    return out
+
+
+def thick_blobs(img: np.ndarray, near: np.ndarray) -> np.ndarray:
+    """near と重なる「線より太い黒」。眼鏡つきの絵で瞳を取るのに使う (枠は細いので消える)。"""
+    blobs = cv2.morphologyEx(fill_holes(dark_mask(img), 200), cv2.MORPH_OPEN, disk(OPEN))  # 狭いレンズの内側を埋めない
+    n, lab = cv2.connectedComponents(blobs, connectivity=8)
+    ids = np.unique(lab[near & (blobs > 0)])
+    return np.isin(lab, ids[ids != 0])
+
+
+def describe_pupil(mask: np.ndarray) -> dict:
+    ys, xs = np.nonzero(mask)
+    return {
+        "center": [round(float(xs.mean()), 1), round(float(ys.mean()), 1)],
+        "rect": [int(xs.min()), int(ys.min()), int(xs.max() - xs.min() + 1), int(ys.max() - ys.min() + 1)],
+        "w": int(xs.max() - xs.min() + 1),
+        "h": int(ys.max() - ys.min() + 1),
+    }
+
+
+# ---- 口 (003 と同じ考え方) ----
+
+
+def line_components(img: np.ndarray):
+    n, lab, st, _ = cv2.connectedComponentsWithStats(dark_mask(img), 8)
+    return lab, st
+
+
+def mouth_initial(img: np.ndarray, hint) -> np.ndarray | None:
+    lab, st = line_components(img)
+    best, best_d = None, 1e9
+    for i in range(1, len(st)):
+        x, y, w, h, a = st[i]
+        if a < 300:
+            continue
+        d = np.hypot(x + w / 2 - hint[0], y + h / 2 - hint[1])
+        if d < best_d:
+            best, best_d = i, d
+    return lab == best if best is not None else None
+
+
+def mouth_follow(img: np.ndarray, prev: np.ndarray) -> np.ndarray | None:
+    lab, st = line_components(img)
+    near = cv2.dilate(prev.astype(np.uint8), np.ones((15, 15), np.uint8)).astype(bool)
+    ids, counts = np.unique(lab[near], return_counts=True)
+    keep = ids != 0
+    if not keep.any():
+        return None
+    i = ids[keep][np.argmax(counts[keep])]
+    mask = lab == i
+    if not 0.5 < mask.sum() / max(prev.sum(), 1) < 1.6:
+        return None
+    return mask
+
+
+def mouth_shape(mask: np.ndarray) -> dict:
+    ys, xs = np.nonzero(mask)
+    left = [float(xs.min()), float(ys[xs == xs.min()].mean())]
+    right = [float(xs.max()), float(ys[xs == xs.max()].mean())]
+    mid_x = (left[0] + right[0]) / 2
+    mid = [mid_x, float(ys[np.abs(xs - mid_x) < 2].mean())]
+    dist = cv2.distanceTransform(mask.astype(np.uint8), cv2.DIST_L2, 3)
+    r = lambda p: [round(p[0], 1), round(p[1], 1)]  # noqa: E731
+    return {
+        "left": r(left),
+        "right": r(right),
+        "mid": r(mid),
+        "thickness": round(float(dist.max() * 2), 1),
+    }
+
+
+# ---- 眼鏡 ----
+
+
+def glasses_mask(orig: np.ndarray, ng: np.ndarray) -> np.ndarray:
+    la = cv2.cvtColor(orig, cv2.COLOR_BGR2LAB).astype(np.float32)
+    lb = cv2.cvtColor(ng, cv2.COLOR_BGR2LAB).astype(np.float32)
+    # OpenCV の 8bit Lab は L を 255/100 倍しているので戻す
+    scale = np.array([100 / 255, 1, 1], np.float32)
+    de = np.linalg.norm((la - lb) * scale, axis=2)
+    m = ((de > GLASS_DE) & (gray(orig) < 130)).astype(np.uint8)
+    m = cv2.morphologyEx(m, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
+    return drop_small(m, 60)
+
+
+def drop_small(m: np.ndarray, area: int) -> np.ndarray:
+    n, lab, st, _ = cv2.connectedComponentsWithStats(m.astype(np.uint8), 8)
+    ok = np.zeros(n, bool)
+    ok[1:] = st[1:, 4] >= area
+    return ok[lab].astype(np.uint8)
+
+
+def crossings(sk: np.ndarray) -> np.ndarray:
+    """各画素のまわり 8 近傍を一周したときの 0→1 の回数。1 なら線の端 (角で折れた端も含む)。"""
+    p = np.pad(sk.astype(np.int8), 1)
+    h, w = sk.shape
+    ring = [(0, 1), (0, 2), (1, 2), (2, 2), (2, 1), (2, 0), (1, 0), (0, 0)]
+    nbs = [p[dy : dy + h, dx : dx + w] for dy, dx in ring]
+    return sum(((nbs[i] == 0) & (nbs[(i + 1) % 8] == 1)).astype(np.int8) for i in range(8))
+
+
+def skeleton_ends(mask: np.ndarray, prune: int = 12):
+    """骨格と端点。太い線の骨格は端が枝分かれするので、端から prune 画素ぶん削ってから端を探す。"""
+    sk = skeletonize(fill_holes(mask.astype(np.uint8), 300).astype(bool))  # 小さな穴は骨格に輪を作る
+    for _ in range(prune):
+        sk = sk & (crossings(sk) != 1)
+    ends = np.argwhere(sk & (crossings(sk) == 1))
+    return sk, [(int(y), int(x)) for y, x in ends]
+
+
+def end_tangent(sk: np.ndarray, end: tuple[int, int], length: int = 18) -> np.ndarray:
+    """骨格をたどって端から length 画素ぶんの点を集め、端の外向きの向きを返す。"""
+    seen = {end}
+    q = deque([(end, 0)])
+    pts = []
+    h, w = sk.shape
+    while q:
+        (y, x), d = q.popleft()
+        pts.append((x, y))
+        if d >= length:
+            continue
+        for dy in (-1, 0, 1):
+            for dx in (-1, 0, 1):
+                ny, nx = y + dy, x + dx
+                if 0 <= ny < h and 0 <= nx < w and sk[ny, nx] and (ny, nx) not in seen:
+                    seen.add((ny, nx))
+                    q.append(((ny, nx), d + 1))
+    p = np.array(pts, np.float32)
+    v = np.array([end[1], end[0]], np.float32) - p.mean(0)
+    n = np.linalg.norm(v)
+    return v / n if n > 0 else v
+
+
+def bridge_gaps(
+    gmask: np.ndarray, pupils: list[np.ndarray], thick: float
+) -> tuple[np.ndarray, list]:
+    """瞳と重なって差に出なかった枠を、瞳の近くにある枠の端どうしを曲線で結んで補う。"""
+    sk, ends = skeleton_ends(gmask)
+    fill = np.zeros(gmask.shape, np.uint8)
+    log = []
+    for P in pupils:
+        near = cv2.dilate(P.astype(np.uint8), disk(41)).astype(bool)
+        cand = [e for e in ends if near[e]]
+        if len(cand) < 2:
+            continue
+        w = P.any(0).sum()
+        tans = [end_tangent(sk, e) for e in cand]
+        pairs = []
+        for i in range(len(cand)):
+            for j in range(i + 1, len(cand)):
+                a = np.array([cand[i][1], cand[i][0]], np.float32)
+                b = np.array([cand[j][1], cand[j][0]], np.float32)
+                d = np.linalg.norm(b - a)
+                if d < 4 or d > 2.2 * w:
+                    continue
+                u = (b - a) / d
+                s1, s2 = float(tans[i] @ u), float(-(tans[j] @ u))
+                # 同じ線の続きなら、両端の向きが結ぶ向きにほぼ沿い、互いに向き合う (S 字を避ける)
+                if s1 < 0.75 or s2 < 0.75 or float(tans[i] @ -tans[j]) < 0.6:
+                    continue
+                pairs.append((s1 + s2 - d / (2 * w), i, j, a, b, d))
+        used = set()
+        over = cv2.dilate(P.astype(np.uint8), disk(21)).astype(bool)
+        for score, i, j, a, b, d in sorted(pairs, reverse=True):
+            if i in used or j in used:
+                continue
+            m0, m1 = tans[i] * d, -tans[j] * d
+            ts = np.linspace(0, 1, 40)[:, None]
+            h00, h10 = 2 * ts**3 - 3 * ts**2 + 1, ts**3 - 2 * ts**2 + ts
+            h01, h11 = -2 * ts**3 + 3 * ts**2, ts**3 - ts**2
+            curve = h00 * a + h10 * m0 + h01 * b + h11 * m1
+            # 切れ目は瞳の上にあるはず。曲線の大半が瞳から離れるなら別の線の端どうし
+            c = np.clip(np.round(curve).astype(int), 0, np.array(P.shape[::-1]) - 1)
+            if over[c[:, 1], c[:, 0]].mean() < 0.8:
+                continue
+            # 眼鏡の枠は凸な曲線。曲がる向きが途中で変わる (S 字) なら別の線どうしを結んでいる
+            seg = np.diff(curve, axis=0)
+            ln = np.linalg.norm(seg, axis=1) + 1e-6
+            turn = (seg[:-1, 0] * seg[1:, 1] - seg[:-1, 1] * seg[1:, 0]) / (ln[:-1] * ln[1:])
+            if turn.max() > 0.01 and turn.min() < -0.01:
+                continue
+            used |= {i, j}
+            cv2.polylines(
+                fill,
+                [np.round(curve * 4).astype(np.int32)],
+                False,
+                255,
+                max(1, int(round(thick))),
+                cv2.LINE_AA,
+                shift=2,
+            )
+            log.append({"from": a.round(1).tolist(), "to": b.round(1).tolist()})
+    return fill, log
+
+
+def glasses_layer(orig: np.ndarray, ng: np.ndarray, pupils: list[np.ndarray]):
+    gm = glasses_mask(orig, ng)
+    # 瞳の中の差は、編集で瞳が少し動いた跡 (縁の弧) が多い。瞳の上の枠は bridge_gaps で描き直す
+    # 元の絵の瞳は位置が少しずれることがあるので、元の絵でも瞳を取って除く
+    holes = []
+    for P in pupils:
+        near = cv2.dilate(P.astype(np.uint8), disk(25)).astype(bool)
+        holes.append(P | thick_blobs(orig, near))
+        gm[cv2.dilate(holes[-1].astype(np.uint8), disk(5)).astype(bool)] = 0
+    gm = drop_small(gm, 60)
+    if gm.sum() < 200:
+        return None, {"area": int(gm.sum()), "bridges": []}
+    dist = cv2.distanceTransform(gm, cv2.DIST_L2, 5)
+    thick = float(np.median(dist[skeletonize(gm.astype(bool))]) * 2)
+    fill, bridges = bridge_gaps(gm, holes, thick)
+    core = cv2.erode(gm, np.ones((3, 3), np.uint8)).astype(bool)
+    color = np.median(orig[core], axis=0) if core.any() else np.array([30, 30, 30])
+    alpha = cv2.dilate(gm, disk(5)) * 255
+    rgb = orig.copy()
+    # 補った枠は線の色で塗る。元の画素は瞳の黒なので使えない
+    fa = fill.astype(np.float32) / 255
+    rgb = (rgb * (1 - fa[..., None]) + color * fa[..., None]).astype(np.uint8)
+    alpha = np.maximum(alpha, fill)
+    alpha = cv2.GaussianBlur(alpha, (3, 3), 0.7)
+    return (rgb, alpha), {
+        "area": int(gm.sum()),
+        "thick": round(thick, 1),
+        "bridges": bridges,
+    }
+
+
+# ---- 土台 ----
+
+
+def erase(img: np.ndarray, mask: np.ndarray, grow: int) -> np.ndarray:
+    """mask を肌の色で埋める。消す範囲を横切る線 (髪の輪郭など) だけ元に戻す。
+
+    範囲の中で閉じている暗い画素 (瞳の縁のにじみ) は戻さない。
+    """
+    m8 = mask.astype(np.uint8)
+    region = cv2.dilate(m8, np.ones((grow, grow), np.uint8))
+    lines = dark_mask(img) * (1 - cv2.dilate(m8, np.ones((5, 5), np.uint8)))
+    n, lab = cv2.connectedComponents(lines, connectivity=8)
+    outside = np.unique(lab[(region == 0) & (lines > 0)])
+    crossing = np.isin(lab, outside[outside != 0])
+    keep = (cv2.dilate(crossing.astype(np.uint8), np.ones((3, 3), np.uint8)) & region).astype(bool)
+    out = cv2.inpaint(img, region * 255, 7, cv2.INPAINT_TELEA)
+    out[keep] = img[keep]
+    return out
+
+
+# ---- main ----
+
+
+def track_clip(clip: dict, ngs: dict, hints: dict) -> dict:
+    """クリップの順に瞳と口をたどる。戻り値は frame id → {"pupils": [mask|None, ...], "mouth": mask|None}。"""
+    out = {}
+    prev_eyes = [None for _ in hints["eyes"]]
+    prev_mouth = None
+    for k, f in enumerate(clip["frames"]):
+        img = ngs[f["id"]]
+        found = cores(img)
+        eyes = []
+        for e, hint in enumerate(hints["eyes"]):
+            ref = (
+                np.array(hint)
+                if k == 0
+                else (prev_eyes[e]["center"] if prev_eyes[e] is not None else None)
+            )
+            c = None
+            if ref is not None and found:
+                c = min(found, key=lambda c: np.linalg.norm(c["center"] - ref))
+                if np.linalg.norm(c["center"] - ref) > (80 if k == 0 else MAX_JUMP):
+                    c = None
+            if c is not None and any(c is x for x in eyes):
+                c = None
+            eyes.append(c)
+            prev_eyes[e] = c
+        mouth = (
+            mouth_initial(img, hints["mouth"])
+            if k == 0
+            else (mouth_follow(img, prev_mouth) if prev_mouth is not None else None)
+        )
+        prev_mouth = mouth
+        out[f["id"]] = {
+            "pupils": [pupil_mask(img, c) if c is not None else None for c in eyes],
+            "mouth": mouth,
+        }
+    return out
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
+    ap.add_argument("--only", help="この id を含むフレームだけ書き出す (確認用)")
+    args = ap.parse_args()
+
+    src = load_json(OUT / "sources.json")
+    frames = {f["id"]: f for c in src["clips"] for f in c["frames"]}
+    origs, ngs, shifts = {}, {}, {}
+    for fid, f in frames.items():
+        o = read(f["orig"])
+        n, shift = align_to(o, read(f["ng"])) if f.get("ng") else (o, [0, 0])
+        origs[fid], ngs[fid], shifts[fid] = o, n, shift
+
+    found = {}
+    for clip in src["clips"]:
+        for fid, v in track_clip(clip, ngs, src["hints"]).items():
+            found.setdefault(fid, v)  # 正面は両方のクリップに入る。先にたどった方を使う
+
+    dest = OUT / "layers"
+    records = {}
+    for fid, f in frames.items():
+        if args.only and args.only not in fid:
+            continue
+        o, n, v = origs[fid], ngs[fid], found[fid]
+        d = dest / fid.replace("/", "_")
+        d.mkdir(parents=True, exist_ok=True)
+        pupils = [p for p in v["pupils"] if p is not None]
+        rec = {"id": fid, "pose": f["pose"], "ng_shift": shifts[fid]}
+
+        # 瞳の層。縁のなじみのため 2px 広げる
+        eyes = []
+        palpha = np.zeros(o.shape[:2], np.uint8)
+        for p in v["pupils"]:
+            if p is None:
+                eyes.append(None)
+                continue
+            eyes.append(describe_pupil(p))
+            palpha |= cv2.dilate(p.astype(np.uint8), disk(5)) * 255
+        rec["eyes"] = eyes
+        cr = crop_rgba(n, cv2.GaussianBlur(palpha, (3, 3), 0.7))
+        if cr:
+            cv2.imwrite(str(d / "pupils.png"), cr[0])
+            rec["pupils"] = {"src": "pupils.png", "rect": cr[1]}
+
+        g, ginfo = glasses_layer(o, n, pupils) if f.get("ng") else (None, {})
+        rec["glasses_info"] = ginfo
+        if g:
+            cr = crop_rgba(*g)
+            cv2.imwrite(str(d / "glasses.png"), cr[0])
+            rec["glasses"] = {"src": "glasses.png", "rect": cr[1]}
+
+        base = n
+        for p in pupils:
+            base = erase(base, p, 9)
+        rec["mouth"] = None
+        if v["mouth"] is not None:
+            rec["mouth"] = mouth_shape(v["mouth"])
+            base = erase(base, v["mouth"], 7)
+        cv2.imwrite(str(d / "base.jpg"), base, [cv2.IMWRITE_JPEG_QUALITY, 92])
+        records[fid] = rec
+
+    save_json(OUT / "layers.json", {"size": src["size"], "frames": records})
+    for fid, r in records.items():
+        e = ["o" if x else "-" for x in r["eyes"]]
+        gi = r["glasses_info"]
+        print(
+            f"{fid} pose={r['pose']} eyes={''.join(e)} mouth={'o' if r['mouth'] else '-'} "
+            f"glasses={gi.get('area', 0)} bridges={len(gi.get('bridges', []))} shift={r['ng_shift']}"
+        )
+
+
+if __name__ == "__main__":
+    main()
