@@ -56,3 +56,4 @@ sources:
 ## 関連
 
 - [MiniMax H3 の調査](../research/minimax-h3.md)
+- [OpenRouter で使える動画生成モデル](../research/video-generation-models.md) — H3 以外の候補 (Seedance 2.5, Wan 3.0 / HappyWan, Gemini Omni) との比較 (2026-12)

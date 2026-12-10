@@ -1,13 +1,17 @@
 ---
 type: Research
-title: 元絵づくりの画像生成モデルと手法 (2026-10 時点)
-description: 本線で画像生成を使うのは元絵だけ (格子点は H3 の動画から取る)。元絵を作るための画像生成モデルの比較 (Arena のアニメ部門の順位、OpenRouter で使えるモデル、アニメ特化モデルとライセンス)、ラフの清書・画風の寄せ方、1-2 枚から三面図を作る方法とプロンプト (別案用)、未調査の項目
+title: 元絵づくりの画像生成モデルと手法 (2026-10 時点、2026-12 追記)
+description: 本線で画像生成を使うのは元絵だけ (格子点は H3 の動画から取る)。元絵を作るための画像生成モデルの比較 (Arena のアニメ部門の順位、OpenRouter で使えるモデル、アニメ特化モデルとライセンス)、2026-12 の追記 (GPT Image 2.6, Nano Banana 3, MiniMax H3 Image など新モデルと、部品づくりに効く透過背景・参照枚数・seed の対応表)、ラフの清書・画風の寄せ方、1-2 枚から三面図を作る方法とプロンプト (別案用)、未調査の項目
 tags: [image-generation, openrouter, license, prior-art]
-timestamp: 2026-10-13T10:00:00+09:00
+timestamp: 2026-12-10T21:30:00+09:00
 sources:
   - https://arena.ai/leaderboard/text-to-image/cartoon
   - https://arena.ai/leaderboard/text-to-image
   - https://openrouter.ai/api/v1/models?output_modalities=image
+  - https://openrouter.ai/api/v1/images/models
+  - https://arena.ai/leaderboard/image-edit
+  - https://blog.google/innovation-and-ai/products/gemini-app/nano-banana-3-gemini-app/
+  - https://www.minimax.io/blog/minimax-h3-image
   - https://www.androidheadlines.com/2026/09/openai-launches-chatgpt-images-2-5-sketch-editing-tools.html
   - https://arynews.tv/google-launches-nano-banana-2-1-with-improved-image-editing-and-lower-api-costs
   - https://updates.midjourney.com/niji-v7/
@@ -42,6 +46,7 @@ sources:
 - 構図とキャラの保持は汎用の編集モデル (GPT Image 2.5, Nano Banana 2.1) が強い。どちらも OpenRouter で呼べる
 - 萌え絵の細かい絵柄の制御は、アニメ特化モデル (Illustrious 系 + LoRA, NovelAI) のほうが向く見込み。Arena の投票は一般の利用者によるもので、萌え絵としての好みとは一致しない可能性がある (推測)
 - 最初の比較は、同じ入力を GPT Image 2.5 と Nano Banana 2.1 に与えるところから始めるのが手軽
+  - 2026-12 追記: 後継の GPT Image 2.6 と Nano Banana 3 が出た。ただし Arena のアニメ部門では GPT Image 2.5 Sunburst が今も 1 位 ([2026-12 の更新](#2026-12-の更新))
 - 別案について: 格子点 (±15°, ±30°) の細かい角度を画像生成で直接出せるという報告は見つからなかった。角度指定の LoRA も 45° 刻み。別案を試すなら、粗い角度 (正面 / 45° / 横) を画像生成し、その間を動画生成でつなぐ形が現実的に見える (推測、未検証)
 
 ## アニメ絵に強いモデル
@@ -111,6 +116,78 @@ sources:
 - Qwen: [GitHub](https://github.com/QwenLM/Qwen-Image) で Apache 2.0 と書かれているのは 2511 (2025-12-23) までの系列。[2.1 のモデルカード](https://huggingface.co/Qwen/Qwen-Image-2.1) は Research License で、商用条件はカードに書かれていない
 
 配布物 (Inochi2D の puppet) に生成画像を含めるので、モデルのライセンスと出力の扱いは分けて確かめる必要がある。
+
+## 2026-12 の更新
+
+2026-12-10 に追加で調べた。上の「アニメ絵に強いモデル」の内容は 2026-10 時点のものとして残す。
+
+### Arena の順位 (2026-12)
+
+[Cartoon, Anime & Fantasy 部門](https://arena.ai/leaderboard/text-to-image/cartoon) (2026-12-08 更新、89 モデル):
+
+| 順位 | モデル | スコア |
+| --- | --- | --- |
+| 1 | GPT-Image-2.5 Sunburst | 1,459 |
+| 2 | GPT-Image-2.6 Sunburst (Medium) | 1,452 |
+| 3 | GPT-Image-2.5 Flare | 1,425 |
+| 4 | GPT-Image-2 (Medium) | 1,405 |
+| 5 | MAI-Image-2.7 | 1,401 |
+| 6 | GPT-Image-2.6 Flare (Medium) | 1,394 |
+| 7 | Gemini Nano Banana 3 | 1,372 |
+| 8 | Grok Imagine Image 2.0 | 1,352 |
+| 10 | Seedream 5.5 | 1,316 |
+| 12 | Gemini Nano Banana 2.1 | 1,311 |
+
+[Image Edit 部門](https://arena.ai/leaderboard/image-edit) (2026-12-08 更新) の上位は 1 位 GPT-Image-2.5 Sunburst (1,518)、2 位 GPT-Image-2.5 Flare (1,485)、3 位 GPT-Image-2.6 Sunburst (1,481)、4 位 Nano Banana 3 (1,480)、5 位 MAI-Image-2.7 (1,474)。
+
+- どちらの部門でも、新しい 2.6 より 2.5 Sunburst のほうが上にいる
+- 重みが公開されたモデルの最上位は、どちらの部門も Qwen-Image-2.1 (上位 15 の外)
+
+### OpenRouter に増えたモデル
+
+[Image Models API](https://openrouter.ai/api/v1/images/models) を 2026-12-10 に取得した。2026-10-13 以降に登録されたもの:
+
+| id | 登録日 | 参照画像 | 透過背景 | seed | 要点 |
+| --- | --- | --- | --- | --- | --- |
+| `google/gemini-nano-banana-3` | 2026-12-08 | 14 | (API に項目なし) | 不可 | Nano Banana 2.1 の後継。編集の精度を重視 |
+| `black-forest-labs/flux-3-1-image` | 2026-12-03 | 10 | なし | 不可 | 生成と複数参照の編集。1K-4K の 6 段階 |
+| `microsoft/mai-image-2.7` / `-flash` | 2026-11-17 | 5 | 可 | 不可 | 2.7 は精度重視、Flash は速度重視 |
+| `bytedance-seed/seedream-5-5` | 2026-11-12 | 10 | 可 | 可 | 生成と編集 |
+| `minimax/minimax-h3-image` / `-highspeed` | 2026-11-10 | 16 | なし | 不可 | 重みが公開されている (下記) |
+| `openai/gpt-image-2.6-sunburst` / `-flare` | 2026-11-04 | 16 | 可 | 不可 | 2.5 の後継。Sunburst は細部、Flare は速度 |
+| `sourceful/riverflow-v2.6-pro` | 2026-10-29 | 10 | 可 | 不可 | 推論で手順を組んでから描く方式 |
+| `qwen/qwen-image-2.1-pro` / `-turbo` | 2026-10-16 | 10 | なし | 可 | Qwen Image 2.1 の API 版 |
+| `krea/k3-edit` | 2026-10-15 | 8 | なし | 可 | 編集専用 |
+| `black-forest-labs/flux-3-image-klein` | 2026-10-15 | 10 | なし | 可 | 重みが公開された版 (OpenRouter の説明による) |
+
+- 「透過背景」は API の `background` に `transparent` があるもの。2026-10 からある GPT Image 2.5 と Seedream 5.0 Flash も対応している
+- 「seed」は API の `supported_parameters` に `seed` があるもの
+
+### 部品づくりから見た要点 (解釈)
+
+- 目・口・前髪のような部品を描かせるなら、透過背景で出せるモデル (GPT Image 2.5 / 2.6、MAI-Image 2.7、Seedream 5.5) が手間を減らせる見込み。[AI で部品を分ける案](../ideas/ai-part-separation.md) で比べる候補になる
+- 同じ指示で作り直すとき、seed を固定できるのは Seedream、Qwen、Krea、FLUX Klein。GPT Image と Nano Banana はできない
+- 元絵と同じキャラを保つには参照画像の枚数が効く。GPT Image 2.6 と MiniMax H3 Image が 16 枚で最多
+
+### Nano Banana 3 (Google, 2026-12-08)
+
+出典: [Google の告知](https://blog.google/innovation-and-ai/products/gemini-app/nano-banana-3-gemini-app/)
+
+- 画像の中の物体を 1 つずつ選んで、ほかを保ったまま直せる (物体単位の編集)
+- 透過背景をそのまま出せる (ステッカーやアイコン向けと説明)
+- 参照画像や色・フォントを「スタイル」として保存し、`@名前` で呼んで使える
+- キャラの一貫性が上がったとされるが、詳細は書かれていない
+- 出力には SynthID の透かしと C2PA の来歴情報が付く
+- 平らな画像を背景・物体・文字のレイヤーに分ける機能があるという報道を検索結果で見たが、Google の告知には書かれておらず未確認。もし API で使えるなら [レイヤー分解](see-through-layer-decomposition.md) の比較対象になる
+- OpenRouter の API には `background` の項目が無い。API で透過が出るかは未確認
+
+### MiniMax H3 Image (2026-11-10)
+
+出典: [MiniMax のブログ](https://www.minimax.io/blog/minimax-h3-image) (2026-11-11)
+
+- H3 を基にした画像モデル。生成・参照つき生成・編集に対応し、参照画像は 16 枚まで
+- 4K (4096x4096) を 10 秒弱で出せるとされる
+- 重みは [Hugging Face](https://huggingface.co/MiniMaxAI/MiniMax-H3-Image) で公開。ブログにライセンスの条件は書かれていない。動画の H3 と同じく、地域を除外する Community License だという報道を検索結果で見たが、モデルカードは未確認
 
 ## ラフの清書、参照画像の画風に寄せる
 
@@ -211,5 +288,6 @@ full-body panels. Same outfit, hairstyle and accessories as the reference.
 
 - [格子点の絵を画像生成で作る案](../ideas/keyframes-by-image-generation.md)
 - [生成経路: OpenRouter](../references/video-generation-route.md)
+- [OpenRouter で使える動画生成モデル](video-generation-models.md)
 - [See-through (レイヤー分解)](see-through-layer-decomposition.md)
 - [mesh-avatar-studio](mesh-avatar-studio.md) — 目・口を画像生成で描き分ける先行例

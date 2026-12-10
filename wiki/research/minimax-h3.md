@@ -281,3 +281,4 @@ Regeneration (768P → 2K) は出力 $0.05/秒。
 - [生成経路: OpenRouter](../references/video-generation-route.md)
 - [あいびぃ氏の事例](2d-avatar-ivy432hz.md)
 - [360° Orbit LoRA](minimax-h3-360-orbit-lora.md) — FL2VA 用のコミュニティ LoRA。1 枚から yaw の周回動画
+- [OpenRouter で使える動画生成モデル](video-generation-models.md) — 他モデルとの比較 (2026-12)
