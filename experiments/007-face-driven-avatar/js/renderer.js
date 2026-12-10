@@ -20,9 +20,10 @@ void main() {
   p0 = a0; p1 = a1; p2 = a2;
   gl_Position = vec4(p.x / size * 2.0 - 1.0, 1.0 - p.y / size * 2.0, 0.0, 1.0);
 }`;
-// キーの絵は r_k (x, y, w, h) の範囲に置かれた画像。範囲の外は透明。色は透明度を掛けて混ぜる
+// キーの絵は r_k (x, y, w, h) の範囲に置かれた画像。範囲の外は透明。色は透明度を掛けて混ぜる。
+// 色の重み cw は形の重み w とは別 (w を尖らせたもの)。離れたキーの線が薄く透けて二重に見えるのを抑える
 const SAMPLE = `
-uniform sampler2D t0, t1, t2; uniform vec3 w; uniform vec4 r0, r1, r2;
+uniform sampler2D t0, t1, t2; uniform vec3 w; uniform vec3 cw; uniform vec4 r0, r1, r2;
 vec4 at(sampler2D t, vec4 r, vec2 p) {
   vec2 uv = (p - r.xy) / r.zw;
   if (any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0)))) return vec4(0.0);
@@ -30,7 +31,7 @@ vec4 at(sampler2D t, vec4 r, vec2 p) {
   return vec4(c.rgb * c.a, c.a);
 }
 vec4 mixKeys(vec2 q0, vec2 q1, vec2 q2) {
-  vec4 s = w.x * at(t0, r0, q0) + w.y * at(t1, r1, q1) + w.z * at(t2, r2, q2);
+  vec4 s = cw.x * at(t0, r0, q0) + cw.y * at(t1, r1, q1) + cw.z * at(t2, r2, q2);
   return s.a > 1e-4 ? vec4(s.rgb / s.a, s.a) : vec4(0.0);
 }`;
 const FS_MESH = `#version 300 es
@@ -206,7 +207,7 @@ export class Renderer {
   }
 
   /** layer: "base" | "glasses" */
-  bindKeys(prog, keys, w, layer) {
+  bindKeys(prog, keys, w, cw, layer) {
     const gl = this.gl;
     for (let i = 0; i < 3; i++) {
       const t = w[i] > 0 && keys[i] ? this.keyTextures(keys[i]) : null;
@@ -216,6 +217,7 @@ export class Renderer {
       gl.uniform4f(prog.U[`r${i}`], ...(t ? t[`${layer}Rect`] : [0, 0, 1, 1]));
     }
     gl.uniform3f(prog.U.w, w[0], w[1], w[2]);
+    gl.uniform3f(prog.U.cw, cw[0], cw[1], cw[2]);
     gl.uniform1f(prog.U.size, this.size);
   }
 
@@ -240,12 +242,13 @@ export class Renderer {
   /**
    * @param {object} f  { simplex, weights, keys[] (単体のキー), parts (瞳と口のキャンバス), glasses (bool),
    *   masks[] (キーのおさげ画像 or null), tail: {root, tip, th1, th2} | null, roll (rad), neck,
-   *   pitch (-1〜1), head: {c, r}, showMap, warp }
+   *   pitch (-1〜1), head: {c, r}, showMap, warp, colorWeights (色の重み。無ければ weights) }
    */
   draw(f) {
     const gl = this.gl,
       S = this.size;
     const w = [...f.weights, 0, 0].slice(0, 3);
+    const cw = [...(f.colorWeights ?? f.weights), 0, 0].slice(0, 3);
     const keys = [...f.keys, null, null].slice(0, 3);
 
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.fbo);
@@ -255,12 +258,12 @@ export class Renderer {
     gl.clear(gl.COLOR_BUFFER_BIT);
     // 1. 下地
     gl.useProgram(this.fill.p);
-    this.bindKeys(this.fill, keys, w, "base");
+    this.bindKeys(this.fill, keys, w, cw, "base");
     gl.uniform1f(this.fill.U.tint, f.showMap && f.warp ? 1 : 0); // メッシュの穴を見えるように
     this.quadDraw(this.fill);
     if (f.warp) {
       gl.useProgram(this.mesh.p);
-      this.bindKeys(this.mesh, keys, w, "base");
+      this.bindKeys(this.mesh, keys, w, cw, "base");
       this.meshDraw(f.simplex);
     }
     gl.enable(gl.BLEND);
@@ -276,11 +279,11 @@ export class Renderer {
     if (f.glasses) {
       if (f.warp) {
         gl.useProgram(this.mesh.p);
-        this.bindKeys(this.mesh, keys, w, "glasses");
+        this.bindKeys(this.mesh, keys, w, cw, "glasses");
         this.meshDraw(f.simplex);
       } else {
         gl.useProgram(this.fill.p);
-        this.bindKeys(this.fill, keys, w, "glasses");
+        this.bindKeys(this.fill, keys, w, cw, "glasses");
         gl.uniform1f(this.fill.U.tint, 0);
         this.quadDraw(this.fill);
       }

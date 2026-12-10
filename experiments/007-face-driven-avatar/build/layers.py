@@ -11,7 +11,8 @@
    切れた枠の端どうしを曲線で結んで補う (眼鏡だけのマスクの上で端を探すので、004 のように髪の線と取り違えない)
 3. 瞳: ng で「線より太い黒」(004 と同じ)。眼鏡が無いので枠を巻き込まない
 4. 口: ng で暗い線のかたまり (003 と同じ)
-5. 土台: ng から瞳と口を inpaint で消したもの
+5. 土台: 元の絵の眼鏡の所 (眼鏡の層の下) を ng で埋め、瞳と口を inpaint で消したもの。
+   ng を全面に使わないのは、動画編集が眼鏡の外にまつげを描き足すなど、関係のない所も変えるから
 
 眼鏡は瞳より手前の層になる。まばたきで瞳を消しても枠は眼鏡の層に残る。
 
@@ -301,9 +302,15 @@ def glasses_layer(orig: np.ndarray, ng: np.ndarray, pupils: list[np.ndarray]):
         near = cv2.dilate(P.astype(np.uint8), disk(25)).astype(bool)
         holes.append(P | thick_blobs(orig, near))
         gm[cv2.dilate(holes[-1].astype(np.uint8), disk(5)).astype(bool)] = 0
+    # 眼鏡は目の高さの帯にしかない。編集で輪郭が描き変わった差 (あごの線など) を除く
+    if len(pupils) == 2:
+        (ax, ay), (bx, by) = (np.argwhere(P).mean(0)[::-1] for P in pupils)
+        half = max(90.0, 0.6 * float(np.hypot(bx - ax, by - ay)))
+        ys = np.arange(gm.shape[0])[:, None]
+        gm[((ys < min(ay, by) - half) | (ys > max(ay, by) + half))[:, 0]] = 0
     gm = drop_small(gm, 60)
     if gm.sum() < 200:
-        return None, {"area": int(gm.sum()), "bridges": []}
+        return None, None, {"area": int(gm.sum()), "bridges": []}
     dist = cv2.distanceTransform(gm, cv2.DIST_L2, 5)
     thick = float(np.median(dist[skeletonize(gm.astype(bool))]) * 2)
     fill, bridges = bridge_gaps(gm, holes, thick)
@@ -316,7 +323,11 @@ def glasses_layer(orig: np.ndarray, ng: np.ndarray, pupils: list[np.ndarray]):
     rgb = (rgb * (1 - fa[..., None]) + color * fa[..., None]).astype(np.uint8)
     alpha = np.maximum(alpha, fill)
     alpha = cv2.GaussianBlur(alpha, (3, 3), 0.7)
-    return (rgb, alpha), {
+    # 土台で ng を使う所: 眼鏡の層の下と、元の絵の瞳 (ng の瞳と位置がずれていることがある)
+    under = cv2.dilate((alpha > 0).astype(np.uint8), disk(4)).astype(bool)
+    for h in holes:
+        under |= cv2.dilate(h.astype(np.uint8), disk(9)).astype(bool)
+    return (rgb, alpha), under, {
         "area": int(gm.sum()),
         "thick": round(thick, 1),
         "bridges": bridges,
@@ -324,6 +335,22 @@ def glasses_layer(orig: np.ndarray, ng: np.ndarray, pupils: list[np.ndarray]):
 
 
 # ---- 土台 ----
+
+
+def match_colors(o: np.ndarray, n: np.ndarray, under: np.ndarray) -> np.ndarray:
+    """ng の色を、under のまわりで元の絵に合わせる。
+
+    動画編集は肌の明るさも少し変える。補正しないと、ng で埋めた帯が眼鏡の形に明るく浮く。
+    under のまわりの、両方で同じ物が描かれている画素 (差が小さく、線でない) で色の差を測り、
+    距離で重みを付けてぼかし、under の中へ広げる。
+    """
+    ring = cv2.dilate(under.astype(np.uint8), disk(25)).astype(bool) & ~under
+    diff = o.astype(np.float32) - n.astype(np.float32)
+    valid = ring & (np.abs(diff).max(2) < 30) & (gray(o) > DARK)
+    w = cv2.GaussianBlur(valid.astype(np.float32), (0, 0), 15)
+    d = cv2.GaussianBlur(diff * valid[..., None], (0, 0), 15) / np.maximum(w, 1e-4)[..., None]
+    d[w < 1e-3] = 0
+    return n.astype(np.float32) + d
 
 
 def erase(img: np.ndarray, mask: np.ndarray, grow: int) -> np.ndarray:
@@ -346,36 +373,54 @@ def erase(img: np.ndarray, mask: np.ndarray, grow: int) -> np.ndarray:
 # ---- main ----
 
 
-def track_clip(clip: dict, ngs: dict, hints: dict) -> dict:
-    """クリップの順に瞳と口をたどる。戻り値は frame id → {"pupils": [mask|None, ...], "mouth": mask|None}。"""
+def track_clip(clip: dict, ngs: dict, hints: dict, found: dict | None = None) -> dict:
+    """クリップの順に瞳と口をたどる。戻り値は frame id → {"pupils": [mask|None, ...], "mouth": mask|None}。
+
+    クリップに seed (先にたどった別のクリップのフレーム) があれば、そこで見つけた瞳と口の位置から始める。
+    見失ったフレーム (まばたきなど) では、最後に見つけた位置を覚えたまま次のフレームを探す。
+    """
     out = {}
-    prev_eyes = [None for _ in hints["eyes"]]
+    eye_hints = [np.array(h, float) for h in hints["eyes"]]
+    mouth_hint = hints["mouth"]
+    if clip.get("seed") and found and clip["seed"] in found:
+        s = found[clip["seed"]]
+        eye_hints = [
+            np.array(describe_pupil(p)["center"]) if p is not None else h
+            for p, h in zip(s["pupils"], eye_hints)
+        ]
+        if s["mouth"] is not None:
+            ys, xs = np.nonzero(s["mouth"])
+            mouth_hint = [float(xs.mean()), float(ys.mean())]
+    prev_eyes = [None for _ in eye_hints]
+    misses = [0 for _ in eye_hints]  # 続けて見失ったフレーム数。その分だけ探す範囲を広げる
     prev_mouth = None
     for k, f in enumerate(clip["frames"]):
         img = ngs[f["id"]]
-        found = cores(img)
+        found_cores = cores(img)
         eyes = []
-        for e, hint in enumerate(hints["eyes"]):
-            ref = (
-                np.array(hint)
-                if k == 0
-                else (prev_eyes[e]["center"] if prev_eyes[e] is not None else None)
-            )
+        for e, hint in enumerate(eye_hints):
+            ref = prev_eyes[e]["center"] if prev_eyes[e] is not None else hint
+            near = MAX_JUMP * min(3, 1 + misses[e]) if prev_eyes[e] is not None else 80
             c = None
-            if ref is not None and found:
-                c = min(found, key=lambda c: np.linalg.norm(c["center"] - ref))
-                if np.linalg.norm(c["center"] - ref) > (80 if k == 0 else MAX_JUMP):
+            if found_cores:
+                c = min(found_cores, key=lambda c: np.linalg.norm(c["center"] - ref))
+                if np.linalg.norm(c["center"] - ref) > near:
                     c = None
             if c is not None and any(c is x for x in eyes):
                 c = None
             eyes.append(c)
-            prev_eyes[e] = c
+            if c is not None:
+                prev_eyes[e] = c
+                misses[e] = 0
+            else:
+                misses[e] += 1
         mouth = (
-            mouth_initial(img, hints["mouth"])
-            if k == 0
-            else (mouth_follow(img, prev_mouth) if prev_mouth is not None else None)
+            mouth_follow(img, prev_mouth)
+            if prev_mouth is not None
+            else mouth_initial(img, mouth_hint)
         )
-        prev_mouth = mouth
+        if mouth is not None:
+            prev_mouth = mouth
         out[f["id"]] = {
             "pupils": [pupil_mask(img, c) if c is not None else None for c in eyes],
             "mouth": mouth,
@@ -399,13 +444,15 @@ def main() -> None:
         origs[fid], ngs[fid], shifts[fid] = o, n, shift
 
     found = {}
-    for clip in src["clips"]:
-        for fid, v in track_clip(clip, ngs, src["hints"]).items():
+    for clip in src["clips"]:  # seed のあるクリップは、seed を含むクリップより後に並べる
+        for fid, v in track_clip(clip, ngs, src["hints"], found).items():
             found.setdefault(fid, v)  # 正面は両方のクリップに入る。先にたどった方を使う
 
     dest = OUT / "layers"
     records = {}
     for fid, f in frames.items():
+        if not f.get("key", True):  # たどるだけのフレーム
+            continue
         if args.only and args.only not in fid:
             continue
         o, n, v = origs[fid], ngs[fid], found[fid]
@@ -429,14 +476,22 @@ def main() -> None:
             cv2.imwrite(str(d / "pupils.png"), cr[0])
             rec["pupils"] = {"src": "pupils.png", "rect": cr[1]}
 
-        g, ginfo = glasses_layer(o, n, pupils) if f.get("ng") else (None, {})
+        g, under, ginfo = (
+            glasses_layer(o, n, pupils) if f.get("ng") else (None, None, {})
+        )
         rec["glasses_info"] = ginfo
         if g:
             cr = crop_rgba(*g)
             cv2.imwrite(str(d / "glasses.png"), cr[0])
             rec["glasses"] = {"src": "glasses.png", "rect": cr[1]}
 
-        base = n
+        # 土台は元の絵を使い、眼鏡があった所だけ ng で埋める。
+        # 動画編集は眼鏡の外も描き変えることがある (まつげを足すなど) ので、ng を全面には使わない
+        base = o.copy()
+        if under is not None:
+            nc = match_colors(o, n, under)
+            m = cv2.GaussianBlur(under.astype(np.float32), (0, 0), 2)[..., None]
+            base = (o * (1 - m) + nc * m).round().clip(0, 255).astype(np.uint8)
         for p in pupils:
             base = erase(base, p, 9)
         rec["mouth"] = None

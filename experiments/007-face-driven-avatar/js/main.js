@@ -170,6 +170,7 @@ function frame(now) {
   app.renderer.draw({
     simplex: loc.simplex,
     weights: loc.weights,
+    colorWeights: sharpen(loc.weights, Number($("blendSharp").value)),
     keys,
     parts,
     glasses: $("glasses").checked,
@@ -256,3 +257,10 @@ async function main() {
 }
 
 main();
+
+/** 重みを γ 乗して足して 1 に戻す。γ = 1 でそのまま。大きいほど一番近いキーの色が勝つ */
+function sharpen(w, gamma) {
+  const v = w.map((x) => Math.max(0, x) ** gamma);
+  const sum = v.reduce((a, b) => a + b, 0) || 1;
+  return v.map((x) => x / sum);
+}

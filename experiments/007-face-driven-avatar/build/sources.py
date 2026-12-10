@@ -8,13 +8,17 @@
 目・口は正面のフレームでヒントの位置から選び、クリップの順にたどる。
 
 - orbit: 360° 回転動画 (`--orbit`) と、その眼鏡を消した版 (`--orbit-ng`)。正面から左右へ 1 本ずつ、計 2 クリップ
-- pitch (上下の向き) のクリップはまだ無い。pose の 2 つめ (pitch) が 0 でないフレームを clips に足せば、
-  bundle.py は (yaw, pitch) の三角形でつなぎ、ビューアもそれで混ぜる (README の「上下の向き」を参照)
+- tilt: 回転動画の 1 フレームを先頭に固定して上・下を向かせた動画 (`--tilt`、何本でも)。先頭から
+  `--tilt-every` おきのフレームを並べ、瞳と口をたどるのに使う。キーにするのは向き終えたフレーム (既定 3 秒目) 1 枚だけで、
+  pose は (先頭の yaw, ±`--tilt-pitch`)。途中のフレームは key: false (たどるだけ)。
+  たどり始めは同じ yaw の回転動画のフレーム (seed) で見つけた瞳と口の位置
+  bundle.py は pitch が 0 でないキーがあると (yaw, pitch) の三角形でつなぎ、ビューアもそれで混ぜる
 
 例:
   uv run experiments/007-face-driven-avatar/build/sources.py \\
       --orbit imgs/yokko-orbit.mp4 \\
-      --orbit-ng experiments/006-ai-part-removal/media/flux-video-edit-glasses.mp4
+      --orbit-ng experiments/006-ai-part-removal/media/flux-video-edit-glasses.mp4 \\
+      --tilt up,0,<上を向く動画>,<その眼鏡なし版> --tilt down,-30,<下を向く動画>,<眼鏡なし版>
 """
 
 from __future__ import annotations
@@ -45,6 +49,28 @@ def extract(video: str, dest: Path) -> int:
     return len(list(dest.glob("*.png")))
 
 
+def video_fps(path: Path) -> float:
+    r = subprocess.run(
+        [
+            "ffprobe",
+            "-v",
+            "error",
+            "-select_streams",
+            "v:0",
+            "-show_entries",
+            "stream=r_frame_rate",
+            "-of",
+            "csv=p=0",
+            str(path),
+        ],
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+    a, b = r.split("/")
+    return float(a) / float(b)
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
@@ -57,6 +83,19 @@ def main() -> None:
         "--eyes", default="266,385;490,385", help="正面の瞳のおおよその位置 (画面左;右)"
     )
     ap.add_argument("--mouth", default="370,515", help="正面の口のおおよその位置")
+    ap.add_argument(
+        "--tilt",
+        action="append",
+        default=[],
+        help="上下を向く動画: 向き(up|down),先頭の yaw,動画,眼鏡なしの動画[,キーにするフレーム番号]",
+    )
+    ap.add_argument(
+        "--tilt-pitch", type=float, default=20, help="向き終えたフレームの pitch (度)"
+    )
+    ap.add_argument("--tilt-every", type=int, default=2, help="たどるフレームの間隔")
+    ap.add_argument(
+        "--tilt-key-sec", type=float, default=3.0, help="キーにするフレームの時刻 (秒)"
+    )
     args = ap.parse_args()
 
     orig = OUT / "frames" / "orbit"
@@ -83,6 +122,39 @@ def main() -> None:
             "frames": [frame((args.loop - i) % args.loop) for i in range(0, k + 1)],
         },
     ]
+    for spec in args.tilt:
+        direction, yaw, video, video_ng, *rest = spec.split(",")
+        yaw = float(yaw)
+        assert direction in ("up", "down"), spec
+        name = f"tilt-{direction}{yaw:+.0f}"
+        t_orig = OUT / "frames" / name
+        t_ng = OUT / "frames" / f"{name}-ng"
+        nt = extract(video, t_orig)
+        nt_ng = extract(video_ng, t_ng)
+        fps = video_fps(REPO / video)
+        key = int(rest[0]) if rest else round(args.tilt_key_sec * fps)
+        key = min(key, nt - 1)
+        pitch = args.tilt_pitch if direction == "up" else -args.tilt_pitch
+        # 眼鏡なし版はフレーム数が違うことがある (FLUX Video Edit は 80 → 81)。
+        # 差が 2 以下なら同じ番号どうし (先頭がそろう)、それより大きければ時刻の比で対応させる
+        if abs(nt_ng - nt) <= 2:
+            ng_of = lambda i: min(nt_ng - 1, i)  # noqa: E731
+        else:
+            ng_of = lambda i: min(nt_ng - 1, round(i * (nt_ng - 1) / max(1, nt - 1)))  # noqa: E731
+        seed_i = round(-yaw / step) % args.loop
+        tf = []
+        for i in list(range(0, key, args.tilt_every)) + [key]:
+            tf.append(
+                {
+                    "id": f"{name}/{i:04d}",
+                    "orig": str((t_orig / f"{i:04d}.png").relative_to(REPO)),
+                    "ng": str((t_ng / f"{ng_of(i):04d}.png").relative_to(REPO)),
+                    "pose": [yaw, pitch if i == key else 0.0],
+                    "key": i == key,
+                }
+            )
+        clips.append({"name": name, "seed": f"orbit/{seed_i:04d}", "frames": tf})
+
     save_json(
         OUT / "sources.json",
         {
@@ -95,7 +167,11 @@ def main() -> None:
             "frames_in_video": n,
         },
     )
-    print(f"clips: {[c['name'] for c in clips]}, keys/clip: {k + 1}")
+    for c in clips:
+        keys = [f for f in c["frames"] if f.get("key", True)]
+        print(
+            f"{c['name']}: {len(c['frames'])} frames, keys {[f['id'] + str(f['pose']) for f in keys][-1:]} ({len(keys)})"
+        )
 
 
 if __name__ == "__main__":

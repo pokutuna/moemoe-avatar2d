@@ -6,7 +6,8 @@
 
 - キー: 向き (yaw, pitch) ごとの土台・瞳 (左右別)・眼鏡・口の形・おさげ
 - 単体 (simplex): 向きの空間で隣り合うキーの組。2 つ (yaw だけ) か 3 つ (yaw と pitch)。
-  組ごとに対応点を取り (002 の sparse: 角を LK で往復して追う)、三角形メッシュにする
+  組ごとに対応点を取り (002 の sparse: 角を LK で往復して追う)、三角形メッシュにする。
+  離れたキーへは、素材の続きのフレームを 1 つずつたどって追う (FrameGraph)
 
 向きの空間の分割は、キーの (yaw, pitch) の Delaunay。pitch が全部 0 なら yaw の隣どうしの線分になる。
 
@@ -54,23 +55,103 @@ def track(
     return pb, good
 
 
-def correspond(imgs: list[np.ndarray], max_pts: int = 600) -> np.ndarray:
-    """imgs[0] の角を残りのすべてへ追う。戻り値は (キー数, 点数, 2)。画面の縁の点は固定で足す。"""
-    gs = [cv2.cvtColor(i, cv2.COLOR_BGR2GRAY) for i in imgs]
-    pa = cv2.goodFeaturesToTrack(
-        gs[0], maxCorners=max_pts, qualityLevel=0.01, minDistance=12
-    )
-    good = np.ones(len(pa), bool)
-    pts = [pa]
-    for g in gs[1:]:
-        pb, ok = track(gs[0], g, pa)
-        pts.append(pb)
-        good &= ok
-    P = np.stack([p[good, 0] for p in pts])
-    h, w = gs[0].shape
+class FrameGraph:
+    """素材のフレームを、続きのフレームどうしでつないだグラフ。
+
+    離れたキー (例: 回転の yaw 15° と、上を向く動画の yaw 30°) を直接 LK で追うと外れる。
+    回転動画の隣のフレーム、上下の動画の続きのフレーム、上下の動画の先頭とその元の回転のフレーム (seed) をつなぎ、
+    キーからキーへは最短の道に沿って 1 つずつ追う。
+    """
+
+    def __init__(self, src: dict):
+        self.path_of = {f["id"]: f["orig"] for c in src["clips"] for f in c["frames"]}
+        self.adj: dict[str, set[str]] = {k: set() for k in self.path_of}
+        for c in src["clips"]:
+            ids = [f["id"] for f in c["frames"]]
+            if c.get("seed"):
+                ids = [c["seed"], *ids]
+            for a, b in zip(ids, ids[1:]):
+                self.adj[a].add(b)
+                self.adj[b].add(a)
+        self._gray: dict[str, np.ndarray] = {}
+
+    def gray(self, fid: str) -> np.ndarray:
+        if fid not in self._gray:
+            self._gray[fid] = cv2.cvtColor(read(self.path_of[fid]), cv2.COLOR_BGR2GRAY)
+        return self._gray[fid]
+
+    def path(self, a: str, b: str) -> list[str]:
+        prev, todo = {a: None}, [a]
+        while todo:
+            nxt = []
+            for u in todo:
+                for v in sorted(self.adj[u]):
+                    if v not in prev:
+                        prev[v] = u
+                        nxt.append(v)
+            todo = nxt
+        if b not in prev:
+            raise ValueError(f"{a} と {b} をつなぐフレームの道が無い")
+        out = [b]
+        while out[-1] != a:
+            out.append(prev[out[-1]])
+        return out[::-1]
+
+
+def spread_corners(
+    g: np.ndarray, n: int, cell: int = 48, per_cell: int = 2
+) -> np.ndarray:
+    """角を画面全体に散らして取る。強い順に n 個だと眼鏡の枠に集まり、頭の輪郭に点が乗らない。
+
+    マス (cell px) ごとに強い順で per_cell 個までにし、マスを跨いで強い順に n 個まで取る。
+    """
+    pa = cv2.goodFeaturesToTrack(g, maxCorners=4000, qualityLevel=0.01, minDistance=12)
+    count: dict[tuple[int, int], int] = {}
+    keep = []
+    for i, (x, y) in enumerate(pa[:, 0]):
+        c = (int(x) // cell, int(y) // cell)
+        if count.get(c, 0) < per_cell:
+            count[c] = count.get(c, 0) + 1
+            keep.append(i)
+            if len(keep) >= n:
+                break
+    return pa[keep]
+
+
+def correspond(graph: FrameGraph, ids: list[str], max_pts: int = 600) -> np.ndarray:
+    """各キーの角を、ほかのキーへフレームの道に沿って追い、全部を合わせる。戻り値は (キー数, 点数, 2)。
+
+    1 つのキーの角だけだと、道が長い (向きが離れた) 組で輪郭の点が途中で消え、輪郭がメッシュに乗らない。
+    どのキーからも角を取ると、そのキーの輪郭の点が残りやすい。画面の縁の点は固定で足す。
+    """
+    groups = []
+    for j, src in enumerate(ids):
+        pa = spread_corners(graph.gray(src), max_pts // len(ids))
+        good = np.ones(len(pa), bool)
+        pts = []
+        for dst in ids:
+            if dst == src:
+                pts.append(pa)
+                continue
+            route = graph.path(src, dst)
+            p = pa
+            for u, v in zip(route, route[1:]):
+                p, ok = track(graph.gray(u), graph.gray(v), p)
+                good &= ok
+            pts.append(p)
+        groups.append(np.stack([p[good, 0] for p in pts]))
+    P = np.concatenate(groups, 1)
+    # 近すぎる点 (別のキーから同じ角を取ったもの) は 1 つにする
+    keep, taken = [], []
+    for i, q in enumerate(P[0]):
+        if all(np.hypot(*(q - t)) >= 6 for t in taken):
+            keep.append(i)
+            taken.append(q)
+    P = P[:, keep]
+    h, w = graph.gray(ids[0]).shape
     edge = [(x, y) for x in np.linspace(0, w - 1, EDGE_N) for y in (0, h - 1)]
     edge += [(x, y) for y in np.linspace(0, h - 1, EDGE_N)[1:-1] for x in (0, w - 1)]
-    E = np.repeat(np.array(edge, np.float32)[None], len(imgs), 0)
+    E = np.repeat(np.array(edge, np.float32)[None], len(ids), 0)
     return np.concatenate([P, E], 1)
 
 
@@ -189,11 +270,11 @@ def main() -> None:
         keys.append(key)
 
     poses = np.array([k["pose"] for k in keys], np.float64)
+    graph = FrameGraph(src)
     simplices = []
     for s in pose_simplices(poses):
         # 対応点は眼鏡・瞳のある元の絵で取る (角が多い)
-        imgs = [read(origs[keys[k]["id"]]) for k in s]
-        P = correspond(imgs)
+        P = correspond(graph, [keys[k]["id"] for k in s])
         tris = triangulate(P)
         simplices.append(
             {

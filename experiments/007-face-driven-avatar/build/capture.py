@@ -59,6 +59,41 @@ SETS = {
         ("視線 右下", dict(gazeX=1, gazeY=1)),
         ("眼鏡なし", dict(_glasses=False, jaw=0.3)),
     ],
+    # 上下のキーがある束で、yaw × pitch の 9 方向とその間
+    "pitch": [
+        ("yaw -30 pitch +20", dict(yaw=-30, pitch=20)),
+        ("yaw 0 pitch +20", dict(pitch=20)),
+        ("yaw 30 pitch +20", dict(yaw=30, pitch=20)),
+        ("yaw -30", dict(yaw=-30)),
+        ("正面", dict()),
+        ("yaw 30", dict(yaw=30)),
+        ("yaw -30 pitch -20", dict(yaw=-30, pitch=-20)),
+        ("yaw 0 pitch -20", dict(pitch=-20)),
+        ("yaw 30 pitch -20", dict(yaw=30, pitch=-20)),
+        ("yaw 15 pitch +10", dict(yaw=15, pitch=10)),
+        ("yaw -15 pitch -10 口", dict(yaw=-15, pitch=-10, jaw=0.4)),
+        ("pitch +20 閉じ目", dict(pitch=20, blinkL=1, blinkR=1)),
+        ("pitch -20 眼鏡なし", dict(pitch=-20, _glasses=False)),
+        ("yaw 45 pitch +15 (範囲外)", dict(yaw=45, pitch=15)),
+        ("yaw -45 pitch -15 (範囲外)", dict(yaw=-45, pitch=-15)),
+    ],
+    # yaw 15 で pitch を 0 → 20 に動かしたときのつながり (色の切り替わりが急すぎないか)
+    "sweep": [
+        (f"yaw 15 pitch {v:+g}", dict(yaw=15, pitch=v))
+        for v in (0, 2.5, 5, 7.5, 10, 12.5, 15, 17.5, 20)
+    ],
+    # 色の混ぜ方の鋭さ (_sharp) を変えて、キーの間の二重の線を比べる
+    "sharp": [
+        ("yaw 15 pitch +10 鋭さ 1", dict(yaw=15, pitch=10, _sharp=1)),
+        ("yaw 15 pitch +10 鋭さ 3", dict(yaw=15, pitch=10, _sharp=3)),
+        ("yaw 15 pitch +10 鋭さ 6", dict(yaw=15, pitch=10, _sharp=6)),
+        ("yaw -15 pitch +10 鋭さ 1", dict(yaw=-15, pitch=10, _sharp=1)),
+        ("yaw -15 pitch +10 鋭さ 3", dict(yaw=-15, pitch=10, _sharp=3)),
+        ("yaw -15 pitch +10 鋭さ 6", dict(yaw=-15, pitch=10, _sharp=6)),
+        ("yaw 22 pitch -5 鋭さ 1", dict(yaw=22, pitch=-5, _sharp=1)),
+        ("yaw 22 pitch -5 鋭さ 3", dict(yaw=22, pitch=-5, _sharp=3)),
+        ("yaw 22 pitch -5 鋭さ 6", dict(yaw=22, pitch=-5, _sharp=6)),
+    ],
 }
 
 
@@ -93,17 +128,19 @@ def main():
                     showMap=vals.pop("_map", False),
                     warp=vals.pop("_warp", True),
                 )
+                sharp = vals.pop("_sharp", 4)
                 url = pg.evaluate(
-                    """async ([vals, opts]) => {
+                    """async ([vals, opts, sharp]) => {
                       const s = document.getElementById('source');
                       if (s.value !== 'slider') { s.value = 'slider'; s.dispatchEvent(new Event('change')); }
                       for (const [k, v] of Object.entries(opts)) document.getElementById(k).checked = v;
+                      document.getElementById('blendSharp').value = sharp;
                       for (const [k, v] of Object.entries(vals)) document.getElementById(k).value = v;
                       app.tail.reset();
                       await new Promise(r => setTimeout(r, 400));
                       return document.getElementById('view').toDataURL('image/png');
                     }""",
-                    [vals, opts],
+                    [vals, opts, sharp],
                 )
                 im = Image.open(
                     io.BytesIO(base64.b64decode(url.split(",")[1]))

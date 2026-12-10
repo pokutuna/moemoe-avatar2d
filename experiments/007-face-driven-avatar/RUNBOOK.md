@@ -12,6 +12,10 @@
 3. ブラウザで `http://localhost:8123/experiments/007-face-driven-avatar/?bundle=out/<name>/bundle/manifest.json` を開くと、
    右側の情報欄に「キー 25 枚 (yaw -60〜60°)」と出て、キャラが表示される
 
+上下の向き (pitch) のキーも作るときは、手順 6 まで実行する。そのときは 3 の「キー 25 枚 (yaw -60〜60°)」が
+「キー 35 枚 (yaw -60〜60°, pitch -20〜20°)」になり、`sheet-viewer-pitch.jpg` もそろえば完了。
+手順 6 を実行するかは依頼の時点で決めておく (費用が手順 1〜3 の数十倍かかる)。
+
 途中で止める終わり方 (下の各手順の「止める」) に当たったら、そこで止めて、どの手順のどの観察で止めたかを記録する。
 
 ## 値の決め方
@@ -23,7 +27,8 @@
 | `<ref>` | 手順 1 で決まる。参照画像のパス | 手順 2 |
 | `<orbit>` | 手順 2 で決まる。`imgs/<name>-orbit.mp4` | 手順 3, 4 |
 | `<orbit-ng>` | 手順 3 で決まる。眼鏡を消した回転動画のパス | 手順 4 |
-| 眼鏡の有無 | 手順 1 の参照画像を見て決まる | 手順 3 の分かれ道 |
+| 眼鏡の有無 | 手順 1 の参照画像を見て決まる | 手順 3, 6 の分かれ道 |
+| `<looks>` | 手順 6 で、`<ref>` を見て英語で書く。眼鏡と服 (例: `thin black glasses and a navy hoodie`、眼鏡なしなら `a navy hoodie`) | 手順 6 のプロンプト |
 
 ## 前提
 
@@ -34,7 +39,7 @@
 - 瞳が黒い楕円 (線より太い黒のかたまり)
 - 髪は茶色で、画面右に肩へ垂れるおさげがある (おさげは色で見つけている。髪の色を変えるとおさげは揺れなくなるが、他は動く)
 
-費用 (OpenRouter): 手順 1 が約 $0.14、手順 3 (眼鏡あり) が約 $0.09。手順 2 は HF Space で、OpenRouter の費用はかからない
+費用 (OpenRouter): 手順 1 が約 $0.14、手順 3 (眼鏡あり) が約 $0.09、手順 6 が約 $5.2 (眼鏡なしの絵なら約 $4.0。作り直しがあれば増える)。手順 2 は HF Space で、OpenRouter の費用はかからない
 (ブラウザでログインしている HF アカウントの ZeroGPU 割り当てを使う)。
 
 ## 共通の準備
@@ -272,6 +277,142 @@ http://localhost:8123/experiments/007-face-driven-avatar/?bundle=out/<name>/bund
 
 右側の情報欄に「キー 25 枚 (yaw -60〜60°)」と出て、キャラが首を振っていれば完了。
 
+## 手順 6 (上下のキーを作るときだけ): 上・下を向く動画からキーを足す
+
+回転動画の 5 つのフレーム (yaw 0, ±15, ±30°) を先頭に固定し、上を向く動画と下を向く動画を 1 本ずつ、計 10 本作る。
+各動画の 72 番のフレーム (3 秒目) が pitch ±20° のキーになる。
+
+| 回転動画のフレーム | 0 | 3 | 6 | 66 | 69 |
+| --- | --- | --- | --- | --- | --- |
+| yaw (`--tilt` の 2 つめの値) | 0 | -15 | -30 | 30 | 15 |
+
+6-1 で設定するシェル変数 `D` と `O` を 6-6 まで使う (端末を開き直したら 6-1 の 1 行目を実行し直す)。`<NN>` は上の表のフレーム番号の 2 桁 (00, 03, 06, 66, 69)、`<dir>` は `up` か `down`。
+
+### 6-1. 先頭の画像とプロンプトを用意する
+
+```bash
+D=experiments/007-face-driven-avatar; O=$D/out/<name>
+mkdir -p $O/src $O/prompts $O/videos/trim $O/videos/ng
+for n in 00 03 06 66 69; do cp $O/frames/orbit/00$n.png $O/src/f$n.png; done
+for f in tilt-up-keep tilt-down tilt-up-fl; do sed 's/thin black glasses and a pink shirt/<looks>/' $D/prompts/$f.txt > $O/prompts/$f.txt; done
+```
+
+確認: `rg -n 'girl with brown hair' $O/prompts/` が 3 行出て、どの行も `pink shirt` ではなく `<looks>` の文になっていること。
+
+### 6-2. 動画を作る (1 本 $0.40、1 分ほど)
+
+10 本それぞれについて実行する。`up` のときは `<prompt>` を `tilt-up-keep`、`down` のときは `tilt-down` にする。
+
+```bash
+uv run tools/gen_video.py -m minimax/hailuo-3-max --resolution 768p --duration 5 --no-audio \
+  --first-frame $O/src/f<NN>.png --prompt-file $O/prompts/<prompt>.txt --name <name>-tilt-<dir>-f<NN> -o $O/videos
+```
+
+出力は `$O/videos/<日時>-<name>-tilt-<dir>-f<NN>.mp4`。各動画を再生し、3 秒目の時点で次をすべて満たすこと。
+
+1. 上 (または下) を向いている。あごの下が見える (下なら頭頂が見える)
+2. 左右の向きが先頭の画像と同じ。鼻と眼鏡の中央 (眼鏡なしなら両目の中央) の横の位置が、先頭からほぼ動いていない
+3. 目の描き方が先頭の画像と同じ (黒い楕円の瞳。白目やまつげが無い)
+4. 体・肩が動いていない
+
+- すべて満たす: 6-3 へ
+- 2 を満たさない: 同じコマンドをもう一度実行する。2 回続けて満たさず、それが `up` の `f00` なら下の「正面の上向きの作り直し」へ。ほかの動画ならその 1 本は使わない (6-6 の `--tilt` から外す)
+- 3 だけを満たさない: そのまま 6-3 へ進み、6-5 で直す
+- 1 か 4 を満たさない: もう一度実行する。2 回続けて満たさなければ、その 1 本は使わない
+
+正面の上向きの作り直し (`up` の `f00` だけ、約 $0.71): 上を向いた正面の静止画を作り、先頭 + 末尾の画像として渡す。
+`hailuo-3-max` は先頭と末尾の両方を渡すと断られるので `minimax/hailuo-3` を使う。
+
+```bash
+uv run tools/gen_image.py -m google/gemini-nano-banana-2.1 -i $O/src/f00.png --prompt-file $D/prompts/up-front-last.txt \
+  --aspect-ratio 1:1 --name <name>-up-front-last -o $O/images
+uv run --with pillow python -c "from PIL import Image; import sys; Image.open(sys.argv[1]).convert('RGB').resize((768,768), Image.LANCZOS).save(sys.argv[2])" <出力の画像> $O/src/up-front-last.png
+uv run tools/gen_video.py -m minimax/hailuo-3 --resolution 2K --duration 5 --no-audio \
+  --first-frame $O/src/f00.png --last-frame $O/src/up-front-last.png --prompt-file $O/prompts/tilt-up-fl.txt --name <name>-tilt-up-f00 -o $O/videos
+```
+
+`up-front-last.png` が正面を向いていない (左右非対称) なら 1 つめのコマンドからやり直す。できた動画を上の 1〜4 で確かめ、2 を満たさなければ止める。
+
+### 6-3. 80 フレームに切り詰める
+
+FLUX Video Edit は 81 フレームまでしか返さないので、入力を先頭 80 フレームにそろえる (2K の動画も 768 に縮める)。
+
+```bash
+ffmpeg -v error -y -i <6-2 の動画> -frames:v 80 -an -vf scale=768:768:flags=lanczos -c:v libx264 -crf 14 -pix_fmt yuv420p $O/videos/trim/<name>-tilt-<dir>-f<NN>.mp4
+```
+
+確認: 手順 2 の確認 1 の `ffprobe` を各ファイルに実行し、`768,768,80` であること。
+
+### 6-4. 眼鏡を消す
+
+- 眼鏡なしの絵: 何もしない。6-6 の眼鏡なしの動画には trim の動画と同じパスを渡す
+- 眼鏡ありの絵: 手順 3 の 2〜4 と同じことを、trim の各動画に行う。公開先は `gs://pokutuna-public/moemoe-avatar2d/<name>-tilt-<dir>-f<NN>.mp4`、
+  `gen_video.py` の `--name` は `<name>-tilt-<dir>-f<NN>-ng`、`-o $O/videos/ng` を付ける (1 本 $0.12)。
+  **公開バケットに置いた動画は誰でも読める URL になる**
+
+確認: 出力の各動画で、`ffprobe` のフレーム数が 73 以上で、眼鏡が消えていて、瞳・髪・服が元と同じであること。
+満たさなければその 1 本だけ作り直す。2 回続けて満たさなければ、その向きの動画は使わない (6-6 の `--tilt` から外す)。
+
+### 6-5. 目の描き方が変わった動画を直す (6-2 で 3 だけを満たさなかった動画があるときだけ)
+
+72 番のフレームだけを、画像編集で元の目の描き方に直して差し替える。0〜71 番はそのまま使う。動画 1 本につき次を実行する (約 $0.06 × 2)。
+
+```bash
+F=$O/fix/<dir>-f<NN>; mkdir -p $F/o $F/n
+ffmpeg -v error -i $O/videos/trim/<name>-tilt-<dir>-f<NN>.mp4 -start_number 0 $F/o/%04d.png
+ffmpeg -v error -i <6-4 の眼鏡なしの動画> -start_number 0 $F/n/%04d.png
+uv run tools/gen_image.py -m google/gemini-nano-banana-2.1 -i $F/o/0072.png -i $O/src/f<NN>.png \
+  --prompt-file $D/prompts/upfront-eyes.txt --aspect-ratio 1:1 --name <name>-eyes-<dir>-f<NN> -o $O/images
+```
+
+出力の画像を開き、目が黒い楕円 (白目・まつげなし) になっていて、顔の向き・位置・眼鏡がほかは変わっていないこと。
+変わっていたら gen_image をもう一度実行する。3 回続けて満たさなければ、その動画は使わない。
+
+満たしたら 768 に縮めて 72 番と差し替える。
+
+```bash
+uv run --with pillow python -c "from PIL import Image; import sys; Image.open(sys.argv[1]).convert('RGB').resize((768,768), Image.LANCZOS).save(sys.argv[2])" <出力の画像> $F/o/0072.png
+```
+
+眼鏡なしの 72 番を作る。
+
+- 眼鏡なしの絵: `cp $F/o/0072.png $F/n/0072.png`
+- 眼鏡ありの絵: 次を実行し、眼鏡だけが消えて、まつげが足されていないことを確かめてから、上と同じ縮小のコマンドで `$F/n/0072.png` に保存する
+
+  ```bash
+  uv run tools/gen_image.py -m google/gemini-nano-banana-2.1 -i $F/o/0072.png \
+    --prompt-file $D/prompts/remove-glasses-still.txt --aspect-ratio 1:1 --name <name>-eyes-<dir>-f<NN>-ng -o $O/images
+  ```
+
+73 フレームの動画にまとめる。6-6 ではこの 2 本を trim と ng の動画の代わりに渡す。
+
+```bash
+ffmpeg -v error -y -framerate 24 -i $F/o/%04d.png -frames:v 73 -c:v libx264 -crf 14 -pix_fmt yuv420p $F/fixed.mp4
+ffmpeg -v error -y -framerate 24 -i $F/n/%04d.png -frames:v 73 -c:v libx264 -crf 14 -pix_fmt yuv420p $F/fixed-ng.mp4
+```
+
+### 6-6. 束を作り直す
+
+手順 4-1 の `sources.py` のコマンドに、使う動画ごとに `--tilt <dir>,<yaw>,<動画>,<眼鏡なしの動画>` を足して実行する。
+`<yaw>` は 6 の表の値。例 (正面の上向き):
+
+```bash
+AVATAR_OUT=out/<name> uv run $D/build/sources.py --orbit <orbit> --orbit-ng <orbit-ng> \
+  --tilt up,0,$O/videos/trim/<name>-tilt-up-f00.mp4,$O/videos/ng/<日時>-<name>-tilt-up-f00-ng.mp4 \
+  --tilt down,0,... (残りの本数ぶん)
+```
+
+4-1 で `--eyes` `--mouth` を付けたなら、ここでも同じ値を付ける。
+
+確認: `jq -c '[.clips[].name]' $O/sources.json` に、`orbit-left`, `orbit-right` と、渡した本数ぶんの `tilt-up+0` のような名前が出ること。
+
+続けて 4-2 の `layers.py` と `sheet.py`、4-3 の `bundle.py`、手順 5 の `capture.py` をそのまま実行する。
+
+- `bundle.py` の出力の最後が `<25 + 使った動画の本数> keys` であること (10 本すべてなら `35 keys, 56 simplices`)
+- `out/<name>/sheet-viewer-pitch.jpg` を開く。1 段目の 3 コマが上向き、3 段目の 3 コマが下向きで、顔が二重に透けていないこと。
+  「範囲外」と書いたコマ (|yaw| > 30 で上下を付けたもの) は二重に透けてもよい (キーが無い範囲)
+- 二重に透けるコマがあれば記録する。それ以上の対処はこの手順の範囲外 (README の「残っている問題」)
+
 ## やり直すとき
 
 - 手順 4 は何度でもやり直せる。ただし **`sources.py` は `out/<name>/frames/` にフレームがあると展開し直さない**。
@@ -283,6 +424,9 @@ http://localhost:8123/experiments/007-face-driven-avatar/?bundle=out/<name>/bund
   ```bash
   gcloud storage rm gs://pokutuna-public/moemoe-avatar2d/<name>-orbit.mp4
   ```
+
+  手順 6 で置いた動画も同じく、眼鏡なしの動画を作り終えた後なら取り下げてよい (`gcloud storage rm 'gs://pokutuna-public/moemoe-avatar2d/<name>-tilt-*.mp4'`)
+- 手順 6 で動画を作り直したときは、`out/<name>/frames/tilt-<dir><yaw>` と `tilt-<dir><yaw>-ng` (例: `tilt-up+0`) を消してから 6-6 を実行する
 
 - `gen_image.py` / `gen_video.py` が `401` で失敗したら API キーが無効 (期限切れなど)。OpenRouter でキーを作り直して `.env` を更新し、共通の準備からやり直す
 - `out/` は gitignore されているので、作った束はコミットされない

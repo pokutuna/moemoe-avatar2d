@@ -1,0 +1,2 @@
+Edit Picture 1 only around the eyes. Redraw both eyes in the same way as the eyes in Picture 2: each eye is a single solid black vertical oval with one small white highlight dot, and nothing else. No white of the eye, no eyelashes, no eyelid lines, no outline around the eye. Keep the eyes at the same positions inside the glasses lenses, looking slightly upward.
+Everything else in Picture 1 must stay exactly as it is, at the same canvas position: the glasses, eyebrows, face shape, cheeks, mouth, hair, ponytail, body, colors, line thickness and the plain white background.
