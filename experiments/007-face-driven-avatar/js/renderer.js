@@ -5,7 +5,7 @@
 // 2. 瞳と口: rig.drawParts が画面の座標で描いた透明なキャンバスを重ねる
 // 3. 眼鏡: 各キーの眼鏡の層を 1 と同じメッシュで寄せて重ねる。瞳より手前なので、まばたきで枠が欠けない
 // 4. 仕上げ: 出力の画素から元の画素を引く逆写像を 3 つ重ねる
-//    - roll: 頭 (あごより上とおさげ) を首の付け根を軸に回す
+//    - roll: 頭 (首の付け根から見て上の方) を首の付け根を軸に回す
 //    - pitch (近似): 上下のキーが無いとき、顔の中ほどを上下にずらす (球の表面が回るように中心ほど大きく)
 //    - おさげ: 005 と同じ 2 段のばね
 //
@@ -69,18 +69,24 @@ float tailMask(vec2 q) {
   vec2 t = q / size;
   return (w.x * texture(m0, t).r + w.y * texture(m1, t).r + w.z * texture(m2, t).r) * hasTail;
 }
-// 頭の重み: あごより上は 1、首の下で 0 へ。高さだけで決める (おさげの範囲で分けると境目で絵が裂ける)。
+// 頭の重み: 首の付け根から見た向き θ (真上が 0) で決める。|θ| < 60° (あごより上と首) は 1、105° より下 (胴) は 0。
+// 高さだけで決めると、首から横に離れた所 (おさげ・肩) では重みの変わる幅に対して動く量が大きすぎ、
+// 逆写像が解けずにおさげが裂けた。角度で決めると点は首を中心とする円の上を動くだけで、
+// 帯の幅 45° なら roll 20° でも θ の写像は単調で裂けない。おさげのマスクを重みに混ぜても境目で裂ける。
 // おさげは付け根が頭と回り、毛先は回らないので、重力で垂れるように曲がる
 float headW(vec2 q) {
-  return smoothstep(neck.y + 40.0, neck.y - 60.0, q.y);
+  vec2 d = q - neck;
+  float th = abs(atan(d.x, -d.y));
+  return smoothstep(radians(105.0), radians(60.0), th);
 }
 mat2 rot(float a) { float c = cos(a), s = sin(a); return mat2(c, s, -s, c); }
 
 void main() {
   vec2 p = vec2(uv.x, uv.y) * size;
-  // roll (逆写像): q = neck + R(-a h(q)) (p - neck) を数回くり返す
+  // roll (逆写像): q = neck + R(-a h(q)) (p - neck) をくり返す。h が角度だけで決まるので θ の 1 次元の不動点で、
+  // 帯の中で |a h'| < 1 だから収束する
   vec2 q = p;
-  for (int i = 0; i < 4; i++) q = neck + rot(-roll * headW(q)) * (p - neck);
+  for (int i = 0; i < 8; i++) q = neck + rot(-roll * headW(q)) * (p - neck);
   // pitch (近似): 顔の楕円の中ほどほど大きく上下にずらす。上を向くと中身が上へ動く
   vec2 d = (q - headC) / headR;
   float r2 = dot(d, d);
@@ -92,7 +98,9 @@ void main() {
   vec2 q0 = q;
   float m = tailMask(q);
   for (int i = 0; i < 5; i++) { q = root + rot(a * m) * (q0 - root); m = tailMask(q); }
-  color = texture(img, vec2(q.x / size, 1.0 - q.y / size));
+  // 絵の外から引く所は白 (端の画素を引き伸ばさない)
+  color = any(lessThan(q, vec2(0.0))) || any(greaterThan(q, vec2(size))) ? vec4(1.0)
+        : texture(img, vec2(q.x / size, 1.0 - q.y / size));
   if (showMap > 0.5) color.rgb = mix(color.rgb, vec3(1.0, 0.0, 0.0), 0.5 * m * r);
 }`;
 
