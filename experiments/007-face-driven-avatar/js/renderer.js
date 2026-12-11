@@ -30,8 +30,20 @@ vec4 at(sampler2D t, vec4 r, vec2 p) {
   vec4 c = texture(t, uv);
   return vec4(c.rgb * c.a, c.a);
 }
+// 線が片方のキーにしか無い所 (耳・横の髪の描き方の違い) は、半々に混ぜると灰色の汚れになる。
+// キーどうしの濃さ (インク) の差が大きい画素だけ、重みをさらに尖らせて近いキーの絵を勝たせる (inkSharp = 0 で無効)
+uniform float inkSharp;
+float ink(vec4 c) { return c.a - dot(c.rgb, vec3(0.299, 0.587, 0.114)); } // 白の上に置いたときの暗さ (c は透明度を掛けた色)
 vec4 mixKeys(vec2 q0, vec2 q1, vec2 q2) {
-  vec4 s = cw.x * at(t0, r0, q0) + cw.y * at(t1, r1, q1) + cw.z * at(t2, r2, q2);
+  vec4 a0 = at(t0, r0, q0), a1 = at(t1, r1, q1), a2 = at(t2, r2, q2);
+  vec3 k = vec3(ink(a0), ink(a1), ink(a2));
+  vec3 on = step(vec3(0.02), cw);
+  float hi = max(max(mix(-1.0, k.x, on.x), mix(-1.0, k.y, on.y)), mix(-1.0, k.z, on.z));
+  float lo = min(min(mix(2.0, k.x, on.x), mix(2.0, k.y, on.y)), mix(2.0, k.z, on.z));
+  float g = 1.0 + inkSharp * clamp(hi - lo, 0.0, 1.0);
+  vec3 c = pow(max(cw, vec3(0.0)), vec3(g));
+  c /= max(c.x + c.y + c.z, 1e-6);
+  vec4 s = c.x * a0 + c.y * a1 + c.z * a2;
   return s.a > 1e-4 ? vec4(s.rgb / s.a, s.a) : vec4(0.0);
 }`;
 const FS_MESH = `#version 300 es
@@ -64,6 +76,7 @@ uniform float hasTail, th1, th2; uniform vec2 root, tip;
 uniform float roll; uniform vec2 neck;
 uniform float pitch; uniform vec2 headC; uniform vec2 headR;
 uniform float showMap;
+uniform float margin;
 
 float tailMask(vec2 q) {
   vec2 t = q / size;
@@ -82,7 +95,9 @@ float headW(vec2 q) {
 mat2 rot(float a) { float c = cos(a), s = sin(a); return mat2(c, s, -s, c); }
 
 void main() {
-  vec2 p = vec2(uv.x, uv.y) * size;
+  // 余白: 下の辺の中央を止めて縮めて出す (傾けた頭の端が画面で切れないように)。胴の下は画面の下の辺で切れたまま
+  vec2 anchor = vec2(0.5 * size, size);
+  vec2 p = anchor + (uv * size - anchor) * (1.0 + 2.0 * margin);
   // roll (逆写像): q = neck + R(-a h(q)) (p - neck) をくり返す。h が角度だけで決まるので θ の 1 次元の不動点で、
   // 帯の中で |a h'| < 1 だから収束する
   vec2 q = p;
@@ -226,6 +241,7 @@ export class Renderer {
     }
     gl.uniform3f(prog.U.w, w[0], w[1], w[2]);
     gl.uniform3f(prog.U.cw, cw[0], cw[1], cw[2]);
+    gl.uniform1f(prog.U.inkSharp, this.inkSharp ?? 0);
     gl.uniform1f(prog.U.size, this.size);
   }
 
@@ -250,11 +266,13 @@ export class Renderer {
   /**
    * @param {object} f  { simplex, weights, keys[] (単体のキー), parts (瞳と口のキャンバス), glasses (bool),
    *   masks[] (キーのおさげ画像 or null), tail: {root, tip, th1, th2} | null, roll (rad), neck,
-   *   pitch (-1〜1), head: {c, r}, showMap, warp, colorWeights (色の重み。無ければ weights) }
+   *   pitch (-1〜1), head: {c, r}, showMap, warp, colorWeights (色の重み。無ければ weights),
+   *   margin (余白。画面の幅に対する左右それぞれの割合) }
    */
   draw(f) {
     const gl = this.gl,
       S = this.size;
+    this.inkSharp = f.inkSharp ?? 0;
     const w = [...f.weights, 0, 0].slice(0, 3);
     const cw = [...(f.colorWeights ?? f.weights), 0, 0].slice(0, 3);
     const keys = [...f.keys, null, null].slice(0, 3);
@@ -332,6 +350,7 @@ export class Renderer {
     gl.uniform2f(P.U.headC, ...f.head.c);
     gl.uniform2f(P.U.headR, ...f.head.r);
     gl.uniform1f(P.U.showMap, f.showMap ? 1 : 0);
+    gl.uniform1f(P.U.margin, f.margin ?? 0);
     this.quadDraw(P);
   }
 }

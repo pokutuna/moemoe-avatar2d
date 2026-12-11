@@ -183,6 +183,8 @@ function frame(now) {
     head: headEllipse(loc),
     showMap: $("showMap").checked,
     warp: $("warp").checked,
+    margin: Number($("margin").value),
+    inkSharp: Number($("inkSharp").value),
   });
 
   // 表示

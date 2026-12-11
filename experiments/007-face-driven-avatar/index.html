@@ -56,6 +56,8 @@
     <label class="row"><input id="ponytail" type="checkbox" checked> おさげを揺らす</label>
     <label><span>おさげの揺れの強さ</span><input id="tailGain" type="range" min="0" max="4" step="0.1" value="2"></label>
     <label class="row"><input id="pitchApprox" type="checkbox" checked> 上下の向きを近似 (上下のキーが無いとき)</label>
+    <label><span>線が片方のキーにしか無い所の混ぜ方の鋭さ (0 で無効。大きいほど灰色の汚れが減るが、線が急に出入りする)</span><input id="inkSharp" type="range" min="0" max="24" step="1" value="8"></label>
+    <label><span>余白 (傾けても頭の端が切れないように絵を縮める)</span><input id="margin" type="range" min="0" max="0.25" step="0.01" value="0.12"></label>
     <label><span>色の混ぜ方の鋭さ (1 で重みどおり。大きいほど近いキーの色が勝ち、線が二重に透けにくい)</span><input id="blendSharp" type="range" min="1" max="8" step="0.5" value="4"></label>
     <label class="row"><input id="warp" type="checkbox" checked> メッシュで変形して混ぜる (切ると単純な重ね合わせ)</label>
     <label class="row"><input id="showMap" type="checkbox"> おさげの重みとメッシュの穴を色で出す</label>
