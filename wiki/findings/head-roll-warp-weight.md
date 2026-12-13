@@ -30,4 +30,5 @@ sources:
 ## 関連
 
 - [記録 (2026-12-10, 007)](../notes/20261210-face-driven-avatar.md)
+- [記録 (2026-12-11, 009 の後の手直し)](../notes/20261211-dense-flow.md)
 - [髪の揺れ](../ideas/hair-sway-physics.md)

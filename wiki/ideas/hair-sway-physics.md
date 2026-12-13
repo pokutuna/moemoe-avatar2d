@@ -3,7 +3,7 @@ type: Idea
 title: 髪の揺れを Inochi2D の物理と deform バインドで表す案
 description: 元ネタの「揺れの地図 + 2 段のばね」を、Inochi2D の SimplePhysics・揺れ用パラメータ・deform バインドに置き換える案。地図の重みを共通メッシュの頂点で共有できる利点と、25 Part 分のバインド・角度に依らない揺れ・層を分けないことによる境界の伸びといった注意点。未検証
 tags: [inochi2d, morphing, mesh-deformation]
-timestamp: 2026-12-10T21:45:00+09:00
+timestamp: 2026-12-13T10:00:00+09:00
 status: doing
 ---
 
@@ -66,7 +66,8 @@ Inochi2D の物理は 3 段で組む ([Inochi2D](../research/inochi2d.md#物理�
 [記録 (2026-12-10)](../notes/20261210-face-driven-avatar.md) の 007 (`experiments/007-face-driven-avatar/js/ponytail.js`)。
 
 - 駆動の符号: 005 は付け根の加速度 `+ax / len` で駆動していた。007 の逆写像 (角度 + が画面上で反時計回り) では、付け根が右へ加速すると毛先も右へ振れる向きになるため、`-ax / len` にした。005 の見た目が実際に逆だったかは見直していない
-- 頭の傾き (roll) と重ねるとき、頭を回す重みにおさげのマスクを混ぜると、おさげの付け根で絵が裂けた。頭の重みは画面の高さだけで決め、おさげは頭と一緒に回してから、重力で傾きの 0.3 倍だけ戻す
+- 頭の傾き (roll) と重ねるとき、頭を回す重みにおさげのマスクを混ぜると、おさげの付け根で絵が裂けた。~~頭の重みは画面の高さだけで決め~~、おさげは頭と一緒に回してから、重力で傾きの 0.3 倍だけ戻す
+  - (2026-12-11 訂正) 高さだけで決めた重みでも、傾き ±20° でおさげが途中で切れ、ヘアゴムがつぶれた。重みは首の付け根から見た向きで決めるようにした ([頭を傾ける逆写像の重み](../findings/head-roll-warp-weight.md))
 - 揺れが小さかった (0.4 秒で 80° 振って最大約 5°) ので、強さの既定を 2 倍にした
 - 「おさげの下の絵が無い」問題は残っている
 
@@ -76,3 +77,4 @@ Inochi2D の物理は 3 段で組む ([Inochi2D](../research/inochi2d.md#物理�
 - [Inochi2D](../research/inochi2d.md)
 - [格子補間を Inochi2D で表す案](inochi2d-grid-morph-mapping.md)
 - [目・口の部品と、その上に重なる物の重ね順](face-parts-layering.md)
+- [頭を傾ける逆写像の重みは、首から見た向きで決める](../findings/head-roll-warp-weight.md)
