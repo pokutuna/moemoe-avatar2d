@@ -19,6 +19,8 @@
   pre { margin: 0; font-size: 12px; line-height: 1.35; }
   #status { color: #c60; min-height: 1em; }
   #info { color: #888; font-size: 12px; }
+  .vowels { display: flex; gap: 4px; }
+  .vowels button { flex: 1; }
 </style>
 </head>
 <body>
@@ -41,6 +43,13 @@
     <label class="row"><input id="mic" type="checkbox"> 口をマイクの音量で動かす</label>
     <label class="row"><input id="mirror" type="checkbox" checked> カメラ: 鏡のように動かす</label>
     <button id="calibrate">いまを正面にする</button>
+  </fieldset>
+  <fieldset>
+    <legend>口</legend>
+    <label><span>開きの感度 <output id="mouthGainV"></output> (jawOpen を何倍にするか。カメラで口が小さいときは上げる)</span><input id="mouthGain" type="range" min="1" max="6" step="0.1" value="2.4"></label>
+    <label><span>閉じとみなす下限 <output id="mouthFloorV"></output> (口が閉じきらないときは上げる)</span><input id="mouthFloor" type="range" min="0" max="0.15" step="0.005" value="0.02"></label>
+    <label><span>追う速さ <output id="mouthSpeedV"></output> Hz (大きいほど遅れが減り、震えが増える)</span><input id="mouthSpeed" type="range" min="1" max="30" step="1" value="10"></label>
+    <label><span>すぼめの感度 <output id="shapeGainV"></output></span><input id="shapeGain" type="range" min="0.5" max="3" step="0.1" value="1.3"></label>
   </fieldset>
   <fieldset>
     <legend>まね</legend>

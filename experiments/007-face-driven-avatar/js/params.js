@@ -26,7 +26,7 @@
  * @property {number} gazeX  -1 (画面左) 〜 1 (画面右)
  * @property {number} gazeY  -1 (上) 〜 1 (下)
  * @property {number} mouthOpen  0〜1
- * @property {number} mouthRound 0〜1 (う の口)
+ * @property {number} mouthRound 0〜1 (すぼめる。う・お の口)
  */
 
 export const PARAMS = {

@@ -7,6 +7,7 @@ import {
   EmulatorSource,
   CameraSource,
   MicMouth,
+  VOWELS,
 } from "./sources.js";
 import { loadBundle, locate, drawParts, ponytailAt, neckAt } from "./rig.js";
 import { Renderer } from "./renderer.js";
@@ -39,6 +40,28 @@ for (const [id, label, min, max, step, val] of SLIDERS) {
   show();
 }
 const sliderValue = (id) => Number($(id).value);
+
+// 母音のボタン: 口のスライダーを、いまの Mapper の設定でその母音の形になる値にする
+{
+  const row = document.createElement("div");
+  row.className = "vowels";
+  for (const v of ["", "a", "i", "u", "e", "o"]) {
+    const b = document.createElement("button");
+    b.textContent = v ? "あいうえお"["aiueo".indexOf(v)] : "閉じ";
+    b.addEventListener("click", () => {
+      const o = app.mapper.opts,
+        t = v ? VOWELS[v] : { open: 0, round: 0 };
+      const set = (id, x) => {
+        $(id).value = x;
+        $(id).dispatchEvent(new Event("input"));
+      };
+      set("jaw", t.open ? t.open / o.mouthGain + o.mouthFloor : 0);
+      set("pucker", t.round / o.shapeGain);
+    });
+    row.append(b);
+  }
+  $("jaw").closest("label").before(row);
+}
 
 // ---- 状態 ----
 const app = {
@@ -223,6 +246,19 @@ async function main() {
     `キー ${B.keys.length} 枚 (yaw ${B.range.yaw.join("〜")}°${B.hasPitch ? `, pitch ${B.range.pitch.join("〜")}°` : ""})`;
   if (B.hasPitch) $("pitchApprox").closest("label").hidden = true;
 
+  // 口の感度・追う速さ
+  const mouthOpts = () => {
+    const o = app.mapper.opts;
+    o.mouthGain = Number($("mouthGain").value);
+    o.mouthFloor = Number($("mouthFloor").value);
+    o.shapeGain = Number($("shapeGain").value);
+    app.mapper.setMouthSpeed(Number($("mouthSpeed").value));
+    for (const id of ["mouthGain", "mouthFloor", "mouthSpeed", "shapeGain"])
+      $(`${id}V`).textContent = $(id).value;
+  };
+  for (const id of ["mouthGain", "mouthFloor", "mouthSpeed", "shapeGain"])
+    $(id).addEventListener("input", mouthOpts);
+  mouthOpts();
   const gain = () => (app.tail.opts.gain = Number($("tailGain").value));
   $("tailGain").addEventListener("input", gain);
   gain();

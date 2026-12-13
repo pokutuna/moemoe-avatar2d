@@ -38,7 +38,11 @@ export class Mapper {
       headGain: 1.0,
       blinkLo: 0.25,
       blinkHi: 0.6, // eyeBlink の係数をこの範囲で 0〜1 に引き伸ばす
-      jawGain: 1.6,
+      // 口: 開き = (jawOpen - mouthFloor) × mouthGain。カメラの jawOpen は話しているときでも 0.05〜0.3 ほどと小さいので強めに増やす
+      mouthGain: 2.4,
+      mouthFloor: 0.02, // これより小さい jawOpen は閉じとみなす (カメラの揺れで口が半開きになるのを防ぐ)
+      mouthSpeed: 10, // 口のなめらかさのフィルタの下限の周波数 (Hz)。大きいほど速く追う (遅れが減り、震えが増える)
+      shapeGain: 1.3, // すぼめ (mouthPucker / Funnel) の増やし方
       smoothing: true,
       ...opts,
     };
@@ -55,8 +59,8 @@ export class Mapper {
       blinkR: new OneEuro(8, 0.1),
       gazeX: new OneEuro(3, 0.05),
       gazeY: new OneEuro(3, 0.05),
-      mouthOpen: new OneEuro(6, 0.2),
-      mouthRound: new OneEuro(4, 0.1),
+      mouthOpen: new OneEuro(10, 0.3),
+      mouthRound: new OneEuro(6, 0.1),
     };
     this.last = defaultParams();
   }
@@ -65,6 +69,13 @@ export class Mapper {
   setRange({ yaw, pitch }) {
     if (yaw) this.range.yaw = yaw;
     if (pitch) this.range.pitch = pitch;
+  }
+
+  /** 口の追う速さ (Hz) を変える。すぼめは開きより少しゆっくり */
+  setMouthSpeed(hz) {
+    this.opts.mouthSpeed = hz;
+    this.filters.mouthOpen.minCutoff = hz;
+    this.filters.mouthRound.minCutoff = hz * 0.6;
   }
 
   /** いまの頭の向きを正面とみなす */
@@ -108,9 +119,13 @@ export class Mapper {
     const down = ((bs.eyeLookDownLeft ?? 0) + (bs.eyeLookDownRight ?? 0)) / 2;
     p.gazeX = clamp((lookLeft - lookRight) * 1.5 * m, -1, 1);
     p.gazeY = clamp((down - up) * 1.5, -1, 1);
-    p.mouthOpen = clamp((bs.jawOpen ?? 0) * o.jawGain, 0, 1);
+    p.mouthOpen = clamp(
+      Math.max(0, (bs.jawOpen ?? 0) - o.mouthFloor) * o.mouthGain,
+      0,
+      1,
+    );
     p.mouthRound = clamp(
-      Math.max(bs.mouthPucker ?? 0, bs.mouthFunnel ?? 0) * 1.3,
+      Math.max(bs.mouthPucker ?? 0, bs.mouthFunnel ?? 0) * o.shapeGain,
       0,
       1,
     );

@@ -199,7 +199,7 @@ export function drawParts(ctx, bundle, loc, p, show) {
       mid: mb.mix((m) => m.mid),
       thickness: thick,
     };
-    drawMouth(ctx, m, p.mouthOpen, p.mouthRound, line);
+    drawMouth(ctx, m, p.mouthOpen, p.mouthRound, p.yaw, line);
   }
   ctx.globalAlpha = 1;
 }
@@ -242,64 +242,100 @@ function drawEye(ctx, e, blink, gx, gy, line, thick, alpha) {
   ctx.globalAlpha = 1;
 }
 
-/** 003 と同じ口。両端と中央の点から、開き・すぼめで形を作る */
-function drawMouth(ctx, m, open, round, line) {
-  let { left: L, right: R, mid: P } = m;
+// ---- 口の形 ----
+// 口の形は 閉じ・あ・う の 3 つだけを持ち、開き o (0〜1) とすぼめ r (0〜1) で混ぜる。
+// お は「開いてすぼめる」で、あ と う の中間として出る。い・え は小さく・中くらいに開いた あ で代わりにする
+// (Live2D の口の開閉 × 口の変形と同じく、2 つのパラメータで足りる形にする)。
+//
+// 形は口の両端 L, R から作る座標で書く。原点は L, R の中点、x は L→R (両端が ±1)、y は下向き。
+// s はキーの口の中央が両端の線からどれだけ下にあるか (元の絵の笑った口の反り)。
+// 各形は、角 (±cx, cy)、上の線の中央の深さ du と制御点の x (ux)、下の線の中央の深さ dl と制御点の x (lx)。
+// 上の線と下の線は、どちらも両端の角を結ぶ 3 次ベジエ曲線
+const MOUTH_SHAPES = {
+  //           cx     cy    ux    du        lx    dl
+  N: (s) => [1.0, 0.0, 0.45, s, 0.45, s], // 閉じ: 元の絵の笑った線
+  A: (s) => [0.72, 0.4, 0.72, -0.1, 0.72, 0.92], // あ: 大きく開いた丸い口 (角を高さの中ほどに置き、制御点の x を角と同じにして楕円に近づける)
+  U: (s) => [0.38, 0.19, 0.38, -0.1, 0.38, 0.48], // う: 小さな楕円 (制御点の x を角と同じにすると楕円に近い)
+};
+
+/**
+ * 開き o (0〜1) とすぼめ r (0〜1) から、口の形の値を混ぜる。
+ * 閉じ → あ を o で混ぜ、そこから う へ r で寄せる。開いているときは う へ半分までしか寄せない
+ * (o = 1, r = 1 が あ と う の中間 = お)
+ */
+export function mouthShape(o, r, s) {
+  const N = MOUTH_SHAPES.N(s),
+    A = MOUTH_SHAPES.A(s),
+    U = MOUTH_SHAPES.U(s);
+  // 下の線 (lx, dl) は開きに比例して下げ、角と上の線 (cx, cy, ux, du) は開きの 2 乗で寄せる。
+  // 小さく開くあいだは元の絵の半月の形のまま開き、大きく開くと丸い口になる
+  const o2 = o * o;
+  const t = r * (1 - 0.5 * o);
+  return N.map((v, i) => lerp(lerp(v, A[i], i < 4 ? o2 : o), U[i], t));
+}
+
+/**
+ * 口を描く。両端 L, R と中央 mid はキーの口の値を混ぜたもの。
+ * open 開き 0〜1、round すぼめ 0〜1。
+ * yaw (度): 横を向くと両端の間が縮むので、縦の大きさは正面の幅に戻して決める
+ */
+function drawMouth(ctx, m, open, round, yaw, line) {
+  const { left: L, right: R, mid: P } = m;
   const M = lerp2(L, R, 0.5);
-  L = lerp2(L, M, round * 0.35);
-  R = lerp2(R, M, round * 0.35);
-  const C = [2 * P[0] - M[0], 2 * P[1] - M[1]];
   const dx = R[0] - L[0],
     dy = R[1] - L[1],
     len = Math.hypot(dx, dy);
-  const down = [-dy / len, dx / len];
-  const depth = len * 0.4 * open * (1 + round * 0.8);
-  const Cu = lerp2(C, M, open * 0.85 + round * 0.4);
-  const sag = Math.hypot(P[0] - M[0], P[1] - M[1]);
-  const h = (sag + depth) / 0.75;
-  const Rl = [
-    lerp(R[0], M[0], 0.1) + down[0] * h,
-    lerp(R[1], M[1], 0.1) + down[1] * h,
+  const half = len / 2;
+  const ex = [dx / len, dy / len],
+    ey = [-dy / len, dx / len];
+  const vs = half / Math.max(0.55, Math.cos((yaw * Math.PI) / 180)); // 縦の単位
+  const s = ((P[0] - M[0]) * ey[0] + (P[1] - M[1]) * ey[1]) / vs;
+  const [cx, cy, ux, du, lx, dl] = mouthShape(
+    Math.max(0, Math.min(1, open)),
+    Math.max(0, Math.min(1, round)),
+    s,
+  );
+  const at = (x, y) => [
+    M[0] + ex[0] * x * half + ey[0] * y * vs,
+    M[1] + ex[1] * x * half + ey[1] * y * vs,
   ];
-  const Ll = [
-    lerp(L[0], M[0], 0.1) + down[0] * h,
-    lerp(L[1], M[1], 0.1) + down[1] * h,
-  ];
-  const Cl = [M[0] + down[0] * (sag + depth), M[1] + down[1] * (sag + depth)];
+  // 中央の深さ d を通る 3 次ベジエの制御点の y: 中点 = (cy + 3c) / 4
+  const cu = (4 * du - cy) / 3,
+    cl = (4 * dl - cy) / 3;
+  const Lc = at(-cx, cy),
+    Rc = at(cx, cy);
+  const upper = new Path2D();
+  upper.moveTo(...Lc);
+  upper.bezierCurveTo(...at(-ux, cu), ...at(ux, cu), ...Rc);
+  const shape = new Path2D();
+  shape.moveTo(...Lc);
+  shape.bezierCurveTo(...at(-ux, cu), ...at(ux, cu), ...Rc);
+  shape.bezierCurveTo(...at(lx, cl), ...at(-lx, cl), ...Lc);
+  shape.closePath();
 
   ctx.lineCap = "round";
   ctx.lineJoin = "round";
-  ctx.lineWidth = m.thickness * 0.95;
+  const lw = m.thickness * 0.95;
+  ctx.lineWidth = lw;
   ctx.strokeStyle = line;
-  if (open < 0.04) {
-    ctx.beginPath();
-    ctx.moveTo(...L);
-    ctx.quadraticCurveTo(...lerp2(C, M, round * 0.4), ...R);
-    ctx.stroke();
+  const gap = (dl - du) * vs;
+  if (gap < 1) {
+    ctx.stroke(upper);
     return;
   }
-  const shape = new Path2D();
-  shape.moveTo(...L);
-  shape.quadraticCurveTo(...Cu, ...R);
-  shape.bezierCurveTo(...Rl, ...Ll, ...L);
-  shape.closePath();
   ctx.fillStyle = INSIDE;
   ctx.fill(shape);
   ctx.save();
   ctx.clip(shape);
+  // 舌: 下の線の中央に寄せた楕円
+  const T = at(0, dl);
   ctx.fillStyle = TONGUE;
   ctx.beginPath();
-  ctx.ellipse(
-    Cl[0],
-    Cl[1],
-    len * 0.3,
-    (sag + depth) * 0.45,
-    Math.atan2(dy, dx),
-    0,
-    Math.PI * 2,
-  );
+  ctx.ellipse(T[0], T[1], half * Math.min(cx, 0.75) * 0.75, gap * 0.42, Math.atan2(dy, dx), 0, Math.PI * 2);
   ctx.fill();
   ctx.restore();
+  ctx.strokeStyle = line;
+  ctx.lineWidth = lw;
   ctx.stroke(shape);
 }
 

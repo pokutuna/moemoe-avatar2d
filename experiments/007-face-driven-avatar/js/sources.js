@@ -53,6 +53,19 @@ function noise1(t, seed) {
   return (h(i) * (1 - u) + h(i + 1) * u) * 2 - 1;
 }
 
+/** 母音ごとの口の開き・すぼめ (AvatarParams の値)。い・え は開きの小さい あ で代わりにする */
+export const VOWELS = {
+  a: { open: 0.75, round: 0 },
+  i: { open: 0.2, round: 0 },
+  u: { open: 0.15, round: 1 },
+  e: { open: 0.4, round: 0 },
+  o: { open: 0.6, round: 0.9 },
+};
+const pickVowel = () => {
+  const r = Math.random();
+  return r < 0.3 ? "a" : r < 0.5 ? "i" : r < 0.65 ? "u" : r < 0.8 ? "e" : "o";
+};
+
 /** 人が座って話している様子のまね。ゆるい首振り、ときどき視線を外す、まばたき、しゃべる */
 export class EmulatorSource {
   constructor() {
@@ -62,6 +75,8 @@ export class EmulatorSource {
     this.talkNext = 0;
     this.jaw = 0;
     this.jawTarget = 0;
+    this.round = 0;
+    this.roundTarget = 0;
     this.sentenceEnd = 0;
     this.pauseEnd = 0;
     this.lookAt = { x: 0, y: 0, until: 0 };
@@ -106,24 +121,23 @@ export class EmulatorSource {
       }
       const speaking = now < this.sentenceEnd;
       if (now > this.talkNext) {
-        this.jawTarget = speaking
-          ? Math.random() < 0.2
-            ? 0.05
-            : 0.25 + Math.random() * 0.5
-          : 0;
-        this.round =
-          speaking && Math.random() < 0.15 ? 0.6 + Math.random() * 0.4 : 0;
+        // 音節ごとに母音を選ぶ。2 割は子音で口を閉じる
+        const v = speaking && Math.random() >= 0.2 ? pickVowel() : null;
+        const k = 0.7 + Math.random() * 0.6;
+        this.jawTarget = v ? VOWELS[v].open * k : speaking ? 0.05 : 0;
+        this.roundTarget = v ? VOWELS[v].round : 0;
         this.talkNext = now + 90 + Math.random() * 110;
       }
     } else {
-      this.jawTarget = 0;
-      this.round = 0;
+      this.jawTarget = this.roundTarget = 0;
     }
     this.jaw += (this.jawTarget - this.jaw) * 0.35;
+    this.round += (this.roundTarget - this.round) * 0.3;
     f.blendshapes = {
       eyeBlinkLeft: blink,
       eyeBlinkRight: blink,
-      jawOpen: this.jaw / 1.6,
+      // Mapper の既定 (mouthGain 2.4, shapeGain 1.3) で、ここで決めた開き・形に戻る値にする
+      jawOpen: this.jaw / 2.4 + 0.02,
       mouthPucker: this.round / 1.3,
       ...gazeToBlendshapes(this.lookAt.x, this.lookAt.y),
     };
@@ -156,7 +170,7 @@ export class MicMouth {
     if (!this.level) return f;
     const target = Math.max(0, Math.min(1, (this.level() - 0.015) * 10));
     this.v += (target - this.v) * 0.4;
-    f.blendshapes = { ...f.blendshapes, jawOpen: this.v / 1.6 };
+    f.blendshapes = { ...f.blendshapes, jawOpen: this.v / 2.4 + 0.02 };
     return f;
   }
 }
