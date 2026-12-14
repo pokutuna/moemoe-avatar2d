@@ -35,6 +35,8 @@ vec4 at(sampler2D t, vec4 r, vec2 p) {
 uniform float inkSharp;
 // 線がキーどうしで合わない所 (densify.py が点ごとに測った occ) も、同じように重みを尖らせる (occSharp = 0 で無効)
 uniform float occSharp;
+// 線が合わない所を、角度で尖らせる代わりに、遊びを持たせて時間で溶かして替える (useFade = 1)。fw はその重み
+uniform float useFade; uniform vec3 fw;
 float ink(vec4 c) { return c.a - dot(c.rgb, vec3(0.299, 0.587, 0.114)); } // 白の上に置いたときの暗さ (c は透明度を掛けた色)
 vec4 mixKeys(vec2 q0, vec2 q1, vec2 q2, float occ) {
   vec4 a0 = at(t0, r0, q0), a1 = at(t1, r1, q1), a2 = at(t2, r2, q2);
@@ -43,7 +45,13 @@ vec4 mixKeys(vec2 q0, vec2 q1, vec2 q2, float occ) {
   float hi = max(max(mix(-1.0, k.x, on.x), mix(-1.0, k.y, on.y)), mix(-1.0, k.z, on.z));
   float lo = min(min(mix(2.0, k.x, on.x), mix(2.0, k.y, on.y)), mix(2.0, k.z, on.z));
   float g = 1.0 + inkSharp * clamp(hi - lo, 0.0, 1.0) + occSharp * occ;
-  vec3 c = pow(max(cw, vec3(0.0)), vec3(g));
+  vec3 c;
+  if (useFade > 0.5) {
+    // 尖らせる強さ (g - 1) が 1 を超える所は、時間で溶かして替える重み fw だけで混ぜる (colorfade.js)。角度で跳ばない
+    c = mix(max(cw, vec3(0.0)), fw, clamp(g - 1.0, 0.0, 1.0));
+  } else {
+    c = pow(max(cw, vec3(0.0)), vec3(g));
+  }
   c /= max(c.x + c.y + c.z, 1e-6);
   vec4 s = c.x * a0 + c.y * a1 + c.z * a2;
   return s.a > 1e-4 ? vec4(s.rgb / s.a, s.a) : vec4(0.0);
@@ -68,7 +76,9 @@ void main() { vec2 p = uv * size; color = mixKeys(p, p, p, 0.0); color.rgb = mix
 const FS_COPY = `#version 300 es
 precision highp float;
 in vec2 uv; uniform sampler2D img; out vec4 color;
-void main() { color = texture(img, uv); }`;
+// flipY: フレームバッファの絵 (下の行が先) を写すとき 1。opacity: 濃さ
+uniform float flipY; uniform float opacity;
+void main() { color = texture(img, vec2(uv.x, flipY > 0.5 ? 1.0 - uv.y : uv.y)); color.a *= opacity; }`;
 const FS_POST = `#version 300 es
 precision highp float;
 in vec2 uv; out vec4 color;
@@ -145,6 +155,11 @@ export class Renderer {
     this.fbo = gl.createFramebuffer();
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.fbo);
     gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, this.target, 0);
+    // 単体が替わったときに溶かす、前の単体の下地 (colorfade.js の SimplexHold)
+    this.prevTarget = this.texture(size, size);
+    this.prevFbo = gl.createFramebuffer();
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.prevFbo);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, this.prevTarget, 0);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     this.vaos = new Map();
     this.keyTex = new Map();
@@ -259,6 +274,9 @@ export class Renderer {
     gl.uniform3f(prog.U.cw, cw[0], cw[1], cw[2]);
     gl.uniform1f(prog.U.inkSharp, this.inkSharp ?? 0);
     if (prog.U.occSharp) gl.uniform1f(prog.U.occSharp, this.occSharp ?? 0);
+    gl.uniform1f(prog.U.useFade, this.fw ? 1 : 0);
+    const fw = this.fw ?? [0, 0, 0];
+    gl.uniform3f(prog.U.fw, fw[0], fw[1], fw[2]);
     gl.uniform1f(prog.U.size, this.size);
   }
 
@@ -284,6 +302,9 @@ export class Renderer {
    * @param {object} f  { simplex, weights, keys[] (単体のキー), parts (瞳と口のキャンバス), glasses (bool),
    *   masks[] (キーのおさげ画像 or null), tail: {root, tip, th1, th2} | null, roll (rad), neck,
    *   pitch (-1〜1), head: {c, r}, showMap, warp, colorWeights (色の重み。無ければ weights),
+   *   shapeWeights (メッシュの形の重み。単体の外へ延ばした負の値もありうる。無ければ weights),
+   *   fadeWeights (線が合わない所の色の重み。colorfade.js。無ければ角度で尖らせる),
+   *   prev: { simplex, weights, shapeWeights, colorWeights, fadeWeights, keys, a } (溶かしている前の単体。a はその濃さ),
    *   margin (余白。画面の幅に対する左右それぞれの割合) }
    */
   draw(f) {
@@ -291,46 +312,76 @@ export class Renderer {
       S = this.size;
     this.inkSharp = f.inkSharp ?? 0;
     this.occSharp = f.occSharp ?? 0;
-    const w = [...f.weights, 0, 0].slice(0, 3);
-    const cw = [...(f.colorWeights ?? f.weights), 0, 0].slice(0, 3);
-    const keys = [...f.keys, null, null].slice(0, 3);
-
-    gl.bindFramebuffer(gl.FRAMEBUFFER, this.fbo);
-    gl.viewport(0, 0, S, S);
-    gl.disable(gl.BLEND);
-    gl.clearColor(1, 1, 1, 1);
-    gl.clear(gl.COLOR_BUFFER_BIT);
-    // 1. 下地
-    gl.useProgram(this.fill.p);
-    this.bindKeys(this.fill, keys, w, cw, "base");
-    gl.uniform1f(this.fill.U.tint, f.showMap && f.warp ? 1 : 0); // メッシュの穴を見えるように
-    this.quadDraw(this.fill);
-    if (f.warp) {
-      gl.useProgram(this.mesh.p);
-      this.bindKeys(this.mesh, keys, w, cw, "base");
-      this.meshDraw(f.simplex);
-    }
-    gl.enable(gl.BLEND);
-    gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
-    // 2. 瞳と口
-    this.upload(this.partsTex, f.parts);
-    gl.useProgram(this.copy.p);
-    gl.activeTexture(gl.TEXTURE0);
-    gl.bindTexture(gl.TEXTURE_2D, this.partsTex);
-    gl.uniform1i(this.copy.U.img, 0);
-    this.quadDraw(this.copy);
-    // 3. 眼鏡
-    if (f.glasses) {
+    const pad3 = (x) => [...x, 0, 0].slice(0, 3);
+    // 描く単体 (今のもの、溶かしている途中なら前のもの)。形の重み w、色の重み cw、線の溶かしの重み fw、キー
+    const layer = (g) => ({
+      simplex: g.simplex,
+      w: pad3(g.shapeWeights ?? g.weights),
+      mw: pad3(g.weights),
+      cw: pad3(g.colorWeights ?? g.weights),
+      fw: g.fadeWeights ? pad3(g.fadeWeights) : null,
+      keys: [...g.keys, null, null].slice(0, 3),
+    });
+    const cur = layer(f);
+    const PV = f.prev && f.prev.a > 0 ? f.prev : null;
+    const base = (L) => {
+      gl.disable(gl.BLEND);
+      gl.clearColor(1, 1, 1, 1);
+      gl.clear(gl.COLOR_BUFFER_BIT);
+      gl.useProgram(this.fill.p);
+      this.bindKeys(this.fill, L.keys, L.w, L.cw, "base");
+      gl.uniform1f(this.fill.U.tint, f.showMap && f.warp ? 1 : 0); // メッシュの穴を見えるように
+      this.quadDraw(this.fill);
       if (f.warp) {
         gl.useProgram(this.mesh.p);
-        this.bindKeys(this.mesh, keys, w, cw, "glasses");
-        this.meshDraw(f.simplex);
+        this.bindKeys(this.mesh, L.keys, L.w, L.cw, "base");
+        this.meshDraw(L.simplex);
+      }
+    };
+    const glasses = (L) => {
+      if (f.warp) {
+        gl.useProgram(this.mesh.p);
+        this.bindKeys(this.mesh, L.keys, L.w, L.cw, "glasses");
+        this.meshDraw(L.simplex);
       } else {
         gl.useProgram(this.fill.p);
-        this.bindKeys(this.fill, keys, w, cw, "glasses");
+        this.bindKeys(this.fill, L.keys, L.w, L.cw, "glasses");
         gl.uniform1f(this.fill.U.tint, 0);
         this.quadDraw(this.fill);
       }
+    };
+    // 1. 下地 2. 瞳と口 3. 眼鏡 を、単体ごとに 1 枚の絵に仕上げる
+    this.upload(this.partsTex, f.parts);
+    const scene = (L) => {
+      this.fw = L.fw;
+      base(L);
+      gl.enable(gl.BLEND);
+      gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+      gl.useProgram(this.copy.p);
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, this.partsTex);
+      gl.uniform1i(this.copy.U.img, 0);
+      gl.uniform1f(this.copy.U.flipY, 0);
+      gl.uniform1f(this.copy.U.opacity, 1);
+      this.quadDraw(this.copy);
+      if (f.glasses) glasses(L);
+    };
+    gl.viewport(0, 0, S, S);
+    if (PV) {
+      gl.bindFramebuffer(gl.FRAMEBUFFER, this.prevFbo);
+      scene(layer(PV));
+    }
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.fbo);
+    scene(cur);
+    // 前の単体の絵を濃さ a で重ねる。線を別々に薄めて重ねると、重なった所しか元の濃さにならず線が薄れる
+    if (PV) {
+      gl.useProgram(this.copy.p);
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, this.prevTarget);
+      gl.uniform1i(this.copy.U.img, 0);
+      gl.uniform1f(this.copy.U.flipY, 1);
+      gl.uniform1f(this.copy.U.opacity, PV.a);
+      this.quadDraw(this.copy);
     }
     gl.disable(gl.BLEND);
 
@@ -340,7 +391,7 @@ export class Renderer {
       if (m && this.maskSrc[i] !== m) this.upload(this.maskTex[i], m);
       this.maskSrc[i] = m;
     });
-    const mw = w.map((x, i) => (f.masks[i] ? x : 0));
+    const mw = cur.mw.map((x, i) => (f.masks[i] ? x : 0));
     const ms = mw.reduce((a, b) => a + b, 0) || 1;
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     gl.viewport(0, 0, gl.canvas.width, gl.canvas.height);

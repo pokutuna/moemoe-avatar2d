@@ -89,3 +89,4 @@ sources:
 - [アニメ絵の対応・流れ場の推定](../research/anime-correspondence.md)
 - [アバターの動かし方と画像変形技術](../research/avatar-deformation-techniques.md)
 - [口を描いた部品にする](mouth-as-drawn-part.md)
+- [カメラで顔を止めているときの線のちらつき (単体の境でメッシュが入れ替わる)](tracking-flicker-at-simplex-edges.md)

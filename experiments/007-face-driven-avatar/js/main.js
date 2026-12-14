@@ -9,9 +9,10 @@ import {
   MicMouth,
   VOWELS,
 } from "./sources.js";
-import { loadBundle, locate, drawParts, ponytailAt, neckAt } from "./rig.js";
+import { loadBundle, locate, projectTo, drawParts, ponytailAt, neckAt } from "./rig.js";
 import { Renderer } from "./renderer.js";
 import { Ponytail } from "./ponytail.js";
+import { ColorFade, SimplexHold } from "./colorfade.js";
 import { EXPRESSIONS, ExpressionState } from "./expression.js";
 
 const $ = (id) => document.getElementById(id);
@@ -101,6 +102,8 @@ const app = {
   source: null,
   mic: null,
   tail: new Ponytail(),
+  fade: new ColorFade(),
+  hold: new SimplexHold(),
   expr: new ExpressionState(),
   frame: null,
   params: null,
@@ -197,20 +200,44 @@ function frame(now) {
   app.params = p;
 
   // 向き → 単体と重み → 瞳と口
-  const loc = locate(B, p.yaw, p.pitch);
+  // 単体は遊びを持たせて選び、替わったら前の単体の絵を時間で溶かす (colorfade.js)
+  let loc, prevLoc = null;
+  const hold = $("simplexHold").checked;
+  if (hold) {
+    const h = app.hold.step(B, p.yaw, p.pitch, dt, locate, projectTo);
+    loc = h.loc;
+    if (h.prev) prevLoc = { ...h.prev, a: h.a };
+  } else loc = locate(B, p.yaw, p.pitch);
+  app.loc = loc;
   const keys = loc.simplex.keys.map((k) => B.keys[k]);
   const masks = keys.map((key, i) =>
     $("ponytail").checked && key.ponytail && loc.weights[i] > 1e-4 ? key.ponytail.img : null,
   );
+  const fadeWeights = $("fade").checked
+    ? app.fade.step(loc.simplex.keys, loc.weights, [p.yaw, p.pitch], dt)
+    : null;
+  const blendSharp = Number($("blendSharp").value);
+  const prev = prevLoc && {
+    simplex: prevLoc.simplex,
+    weights: prevLoc.weights,
+    shapeWeights: prevLoc.shape,
+    colorWeights: sharpen(prevLoc.weights, blendSharp),
+    fadeWeights: fadeWeights && app.fade.weightsFor(prevLoc.simplex.keys),
+    keys: prevLoc.simplex.keys.map((k) => B.keys[k]),
+    a: prevLoc.a,
+  };
+  // 瞳・口・首・おさげの位置は、遊びを持たせない単体 (向きを含む単体) の重みで混ぜる。
+  // 部品の位置はキーごとに 1 つなので、単体をまたいでも途切れない (遊びの単体を延ばして使うと、替わるときに跳ぶ)
+  const at = hold ? locate(B, p.yaw, p.pitch) : loc;
   const ex = app.expr.step(dt);
-  drawParts(parts.getContext("2d"), B, loc, p, show(), ex);
+  drawParts(parts.getContext("2d"), B, at, p, show(), ex);
 
   // 首の付け根 (roll の軸)。口の中央から下へ (あごの下)
-  const mouth = neckAt(B, loc);
+  const mouth = neckAt(B, at);
   const neck = [mouth[0], mouth[1] + B.size * 0.15];
   const roll = p.roll * DEG;
   let tail = null;
-  const t = $("ponytail").checked ? ponytailAt(B, loc) : null;
+  const t = $("ponytail").checked ? ponytailAt(B, at) : null;
   if (t) {
     const rootOnScreen = rotateAround(t.root, neck, roll);
     const len = Math.hypot(t.tip[0] - t.root[0], t.tip[1] - t.root[1]);
@@ -220,7 +247,8 @@ function frame(now) {
   app.renderer.draw({
     simplex: loc.simplex,
     weights: loc.weights,
-    colorWeights: sharpen(loc.weights, Number($("blendSharp").value)),
+    shapeWeights: loc.shape,
+    colorWeights: sharpen(loc.weights, blendSharp),
     keys,
     parts,
     glasses: $("glasses").checked,
@@ -230,12 +258,14 @@ function frame(now) {
     neck,
     pitch:
       $("pitchApprox").checked && !B.hasPitch ? p.pitch / PARAMS.pitch.max : 0,
-    head: headEllipse(loc),
+    head: headEllipse(at),
     showMap: $("showMap").checked,
     warp: $("warp").checked,
     margin: Number($("margin").value),
     inkSharp: Number($("inkSharp").value),
     occSharp: Number($("occSharp").value),
+    fadeWeights,
+    prev,
   });
 
   // 表示
@@ -296,6 +326,15 @@ async function main() {
   for (const id of ["mouthGain", "mouthFloor", "mouthSpeed", "shapeGain"])
     $(id).addEventListener("input", mouthOpts);
   mouthOpts();
+  const fadeOpts = () => {
+    app.fade.opts.fadeTime = Number($("fadeTime").value);
+    app.fade.opts.hold = Number($("fadeHold").value);
+    app.hold.opts.fadeTime = Number($("fadeTime").value);
+    app.hold.opts.holdDeg = Number($("simplexHoldDeg").value);
+    for (const id of ["fadeTime", "fadeHold", "simplexHoldDeg"]) $(`${id}V`).textContent = $(id).value;
+  };
+  for (const id of ["fadeTime", "fadeHold", "simplexHoldDeg"]) $(id).addEventListener("input", fadeOpts);
+  fadeOpts();
   const gain = () => (app.tail.opts.gain = Number($("tailGain").value));
   $("tailGain").addEventListener("input", gain);
   gain();

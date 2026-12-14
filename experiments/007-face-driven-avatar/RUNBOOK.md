@@ -426,6 +426,21 @@ AVATAR_OUT=out/<name> uv run $D/build/sources.py --orbit <orbit> --orbit-ng <orb
   「範囲外」と書いたコマ (|yaw| > 30 で上下を付けたもの) は二重に透けてもよい (キーが無い範囲)
 - 二重に透けるコマがあれば記録する。それ以上の対処はこの手順の範囲外 (README の「残っている問題」)
 
+最後に、カメラで顔を止めたときの線のちらつきを測る (30 分ほど。8123 の静的サーバが動いていること)。
+
+```bash
+AVATAR_OUT=out/<name> uv run experiments/007-face-driven-avatar/build/flicker.py \
+  --url http://localhost:8123/experiments/007-face-driven-avatar/
+```
+
+出力の最後の行 `hold pops/s P (simplex switches S), sweep spike max R` を記録し、次を確かめる。
+目安は今の束 (`experiments/009-dense-flow/out/orbit-keys-yaw-dist`) で測った値 (P 1.44、S 0。直す前の描き方では P 7.35、S 482)。
+
+- S が 0
+- P が 3 未満
+
+満たさなければ、値と `out/<name>/flicker.jpg` (一番ちらついたコマの前後) を記録する。それ以上の対処はこの手順の範囲外
+
 ## やり直すとき
 
 - 手順 4 は何度でもやり直せる。ただし **`sources.py` は `out/<name>/frames/` にフレームがあると展開し直さない**。

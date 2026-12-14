@@ -85,6 +85,11 @@
     <label class="row"><input id="pitchApprox" type="checkbox" checked> 上下の向きを近似 (上下のキーが無いとき)</label>
     <label><span>線が片方のキーにしか無い所の混ぜ方の鋭さ (0 で無効。大きいほど灰色の汚れが減るが、線が急に出入りする)</span><input id="inkSharp" type="range" min="0" max="24" step="1" value="8"></label>
     <label><span>線がキーどうしで合わない所 (密なメッシュを作るときに測った所) の混ぜ方の鋭さ (0 で無効。A+ のように測った束だけ)</span><input id="occSharp" type="range" min="0" max="48" step="1" value="24"></label>
+    <label class="row"><input id="fade" type="checkbox" checked> 線が合わない所は、キーを時間で溶かして替える (切ると角度で一気に替える。カメラの揺れで線がちらつく)</label>
+    <label class="row"><input id="simplexHold" type="checkbox" checked> 向きの三角形 (単体) を遊びを持たせて選び、替わったら時間で溶かす (切ると、正面の高さで揺れたときに上下のメッシュが入れ替わり、線がちらつく)</label>
+    <label><span>三角形を替えるまでの遊び (度) <output id="simplexHoldDegV"></output></span><input id="simplexHoldDeg" type="range" min="0" max="2" step="0.1" value="0.6"></label>
+    <label><span>溶かす時間 (秒) <output id="fadeTimeV"></output></span><input id="fadeTime" type="range" min="0" max="0.5" step="0.01" value="0.15"></label>
+    <label><span>替えるまでの遊び <output id="fadeHoldV"></output> (重みの差。大きいほど揺れで行き来しないが、替わるのが遅れる)</span><input id="fadeHold" type="range" min="0" max="0.4" step="0.01" value="0.15"></label>
     <label><span>余白 (傾けても頭の端が切れないように絵を縮める)</span><input id="margin" type="range" min="0" max="0.25" step="0.01" value="0.12"></label>
     <label><span>色の混ぜ方の鋭さ (1 で重みどおり。大きいほど近いキーの色が勝ち、線が二重に透けにくい)</span><input id="blendSharp" type="range" min="1" max="8" step="0.5" value="4"></label>
     <label class="row"><input id="warp" type="checkbox" checked> メッシュで変形して混ぜる (切ると単純な重ね合わせ)</label>

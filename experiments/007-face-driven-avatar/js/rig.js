@@ -113,35 +113,41 @@ export async function loadBundle(url) {
  * 外なら一番近い単体の境界に寄せる。単体は 2 キー (線分) か 3 キー (三角形)
  */
 export function locate(bundle, yaw, pitch) {
-  const q = bundle.hasPitch ? [yaw, pitch] : [yaw, 0];
   let best = null;
   for (const s of bundle.simplices) {
-    const P = s.keys.map((k) => bundle.keys[k].pose);
-    const w = s.keys.length === 2 ? segWeights(P, q) : triWeights(P, q);
-    const proj = P.reduce(
-      (acc, p, i) => [acc[0] + p[0] * w[i], acc[1] + p[1] * w[i]],
-      [0, 0],
-    );
-    const d = Math.hypot(proj[0] - q[0], proj[1] - q[1]);
-    if (!best || d < best.d - 1e-9) best = { simplex: s, weights: w, d };
+    const r = projectTo(bundle, s, yaw, pitch);
+    if (!best || r.d < best.d - 1e-9) best = r;
   }
   return best;
 }
 
-function segWeights([a, b], q) {
+/**
+ * 単体 s の中で向きに一番近い点の重み (weights) と、そこまでの距離 d (度)。中なら d = 0。
+ * raw は単体の外へ延ばした重み (負になりうる)。メッシュの形は重みに線形なので、少しの外なら raw で延ばして描ける
+ */
+export function projectTo(bundle, s, yaw, pitch) {
+  const q = bundle.hasPitch ? [yaw, pitch] : [yaw, 0];
+  const P = s.keys.map((k) => bundle.keys[k].pose);
+  const w = s.keys.length === 2 ? segWeights(P, q) : triWeights(P, q);
+  const raw = s.keys.length === 2 ? segWeights(P, q, false) : triWeights(P, q, false);
+  const proj = P.reduce(
+    (acc, p, i) => [acc[0] + p[0] * w[i], acc[1] + p[1] * w[i]],
+    [0, 0],
+  );
+  return { simplex: s, weights: w, raw, d: Math.hypot(proj[0] - q[0], proj[1] - q[1]) };
+}
+
+/** clamp = false なら線分の外へ延ばした重み */
+function segWeights([a, b], q, clamp = true) {
   const dx = b[0] - a[0],
     dy = b[1] - a[1];
-  const t = Math.max(
-    0,
-    Math.min(
-      1,
-      ((q[0] - a[0]) * dx + (q[1] - a[1]) * dy) / (dx * dx + dy * dy),
-    ),
-  );
+  const t0 = ((q[0] - a[0]) * dx + (q[1] - a[1]) * dy) / (dx * dx + dy * dy);
+  const t = clamp ? Math.max(0, Math.min(1, t0)) : t0;
   return [1 - t, t];
 }
 
-function triWeights([a, b, c], q) {
+/** clamp = false なら三角形の外へ延ばした重心座標 */
+function triWeights([a, b, c], q, clamp = true) {
   const v0 = [b[0] - a[0], b[1] - a[1]],
     v1 = [c[0] - a[0], c[1] - a[1]],
     v2 = [q[0] - a[0], q[1] - a[1]];
@@ -149,7 +155,7 @@ function triWeights([a, b, c], q) {
   let u = (v2[0] * v1[1] - v1[0] * v2[1]) / den,
     v = (v0[0] * v2[1] - v2[0] * v0[1]) / den;
   let w = [1 - u - v, u, v];
-  if (w.every((x) => x >= -1e-9)) return w;
+  if (!clamp || w.every((x) => x >= -1e-9)) return w;
   // 外: 3 辺それぞれへの射影のうち一番近いもの
   let best = null;
   for (const [i, j] of [
