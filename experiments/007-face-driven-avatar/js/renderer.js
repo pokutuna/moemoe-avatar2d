@@ -12,12 +12,12 @@
 // キーの下地と眼鏡はキーごとに一度だけ GPU に送る。毎フレーム送るのは 2 のキャンバスだけ
 
 const VS_MESH = `#version 300 es
-in vec2 a0; in vec2 a1; in vec2 a2;
+in vec2 a0; in vec2 a1; in vec2 a2; in float aOcc;
 uniform vec3 w; uniform float size;
-out vec2 p0; out vec2 p1; out vec2 p2;
+out vec2 p0; out vec2 p1; out vec2 p2; out float occ;
 void main() {
   vec2 p = w.x * a0 + w.y * a1 + w.z * a2;
-  p0 = a0; p1 = a1; p2 = a2;
+  p0 = a0; p1 = a1; p2 = a2; occ = aOcc;
   gl_Position = vec4(p.x / size * 2.0 - 1.0, 1.0 - p.y / size * 2.0, 0.0, 1.0);
 }`;
 // キーの絵は r_k (x, y, w, h) の範囲に置かれた画像。範囲の外は透明。色は透明度を掛けて混ぜる。
@@ -33,14 +33,16 @@ vec4 at(sampler2D t, vec4 r, vec2 p) {
 // 線が片方のキーにしか無い所 (耳・横の髪の描き方の違い) は、半々に混ぜると灰色の汚れになる。
 // キーどうしの濃さ (インク) の差が大きい画素だけ、重みをさらに尖らせて近いキーの絵を勝たせる (inkSharp = 0 で無効)
 uniform float inkSharp;
+// 線がキーどうしで合わない所 (densify.py が点ごとに測った occ) も、同じように重みを尖らせる (occSharp = 0 で無効)
+uniform float occSharp;
 float ink(vec4 c) { return c.a - dot(c.rgb, vec3(0.299, 0.587, 0.114)); } // 白の上に置いたときの暗さ (c は透明度を掛けた色)
-vec4 mixKeys(vec2 q0, vec2 q1, vec2 q2) {
+vec4 mixKeys(vec2 q0, vec2 q1, vec2 q2, float occ) {
   vec4 a0 = at(t0, r0, q0), a1 = at(t1, r1, q1), a2 = at(t2, r2, q2);
   vec3 k = vec3(ink(a0), ink(a1), ink(a2));
   vec3 on = step(vec3(0.02), cw);
   float hi = max(max(mix(-1.0, k.x, on.x), mix(-1.0, k.y, on.y)), mix(-1.0, k.z, on.z));
   float lo = min(min(mix(2.0, k.x, on.x), mix(2.0, k.y, on.y)), mix(2.0, k.z, on.z));
-  float g = 1.0 + inkSharp * clamp(hi - lo, 0.0, 1.0);
+  float g = 1.0 + inkSharp * clamp(hi - lo, 0.0, 1.0) + occSharp * occ;
   vec3 c = pow(max(cw, vec3(0.0)), vec3(g));
   c /= max(c.x + c.y + c.z, 1e-6);
   vec4 s = c.x * a0 + c.y * a1 + c.z * a2;
@@ -48,10 +50,10 @@ vec4 mixKeys(vec2 q0, vec2 q1, vec2 q2) {
 }`;
 const FS_MESH = `#version 300 es
 precision highp float;
-in vec2 p0; in vec2 p1; in vec2 p2;
+in vec2 p0; in vec2 p1; in vec2 p2; in float occ;
 ${SAMPLE}
 out vec4 color;
-void main() { color = mixKeys(p0, p1, p2); }`;
+void main() { color = mixKeys(p0, p1, p2, occ); }`;
 const VS_QUAD = `#version 300 es
 in vec2 pos; out vec2 uv;
 void main() { uv = vec2(pos.x * 0.5 + 0.5, 0.5 - pos.y * 0.5); gl_Position = vec4(pos, 0.0, 1.0); }`;
@@ -62,7 +64,7 @@ in vec2 uv; uniform float size;
 ${SAMPLE}
 out vec4 color;
 uniform float tint;
-void main() { vec2 p = uv * size; color = mixKeys(p, p, p); color.rgb = mix(color.rgb, vec3(1.0, 0.0, 1.0), tint * 0.5); }`;
+void main() { vec2 p = uv * size; color = mixKeys(p, p, p, 0.0); color.rgb = mix(color.rgb, vec3(1.0, 0.0, 1.0), tint * 0.5); }`;
 const FS_COPY = `#version 300 es
 precision highp float;
 in vec2 uv; uniform sampler2D img; out vec4 color;
@@ -220,6 +222,20 @@ export class Renderer {
       gl.enableVertexAttribArray(loc);
       gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
     });
+    // 点ごとの occ。無い束 (まばらなメッシュ・古い束) は定数 0
+    const occLoc = gl.getAttribLocation(this.mesh.p, "aOcc");
+    if (occLoc >= 0) {
+      if (simplex.occ) {
+        const b = gl.createBuffer();
+        gl.bindBuffer(gl.ARRAY_BUFFER, b);
+        gl.bufferData(gl.ARRAY_BUFFER, simplex.occ, gl.STATIC_DRAW);
+        gl.enableVertexAttribArray(occLoc);
+        gl.vertexAttribPointer(occLoc, 1, gl.FLOAT, false, 0, 0);
+      } else {
+        gl.disableVertexAttribArray(occLoc);
+        gl.vertexAttrib1f(occLoc, 0);
+      }
+    }
     const ib = gl.createBuffer();
     gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ib);
     gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, simplex.tris, gl.STATIC_DRAW);
@@ -242,6 +258,7 @@ export class Renderer {
     gl.uniform3f(prog.U.w, w[0], w[1], w[2]);
     gl.uniform3f(prog.U.cw, cw[0], cw[1], cw[2]);
     gl.uniform1f(prog.U.inkSharp, this.inkSharp ?? 0);
+    if (prog.U.occSharp) gl.uniform1f(prog.U.occSharp, this.occSharp ?? 0);
     gl.uniform1f(prog.U.size, this.size);
   }
 
@@ -273,6 +290,7 @@ export class Renderer {
     const gl = this.gl,
       S = this.size;
     this.inkSharp = f.inkSharp ?? 0;
+    this.occSharp = f.occSharp ?? 0;
     const w = [...f.weights, 0, 0].slice(0, 3);
     const cw = [...(f.colorWeights ?? f.weights), 0, 0].slice(0, 3);
     const keys = [...f.keys, null, null].slice(0, 3);

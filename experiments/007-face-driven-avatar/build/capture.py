@@ -89,6 +89,12 @@ SETS = {
         for y in (-22.5, 7.5, 22.5)
     ],
     # between と同じ向きで、メッシュの穴 (捨てた三角形) を色で出す
+    # 上下左右に細かく歩いて、どこで崩れるかを見る (束どうしの比較用)
+    "walk": [
+        (f"yaw {y:+g} pitch {p:+g}", dict(yaw=y, pitch=p))
+        for p in (15, 7.5, 0, -7.5, -15)
+        for y in (-37.5, -22.5, -7.5, 7.5, 22.5, 37.5)
+    ],
     "between-map": [
         (f"yaw {y:+g} pitch {p:+g} 穴", dict(yaw=y, pitch=p, _map=True))
         for p in (15, 5, -5, -15)
@@ -106,7 +112,22 @@ SETS = {
         ("yaw 22 pitch -5 鋭さ 3", dict(yaw=22, pitch=-5, _sharp=3)),
         ("yaw 22 pitch -5 鋭さ 6", dict(yaw=22, pitch=-5, _sharp=6)),
     ],
+    # 表情 (行: 向き、列: ふつう・笑顔・怒り・ジト目・悲しみ)
+    "expr": [
+        (f"{lab} {ex}", dict(**pose, _expr=ex))
+        for lab, pose in (
+            ("正面", {}),
+            ("yaw -30", dict(yaw=-30)),
+            ("yaw 30", dict(yaw=30)),
+            ("yaw 50", dict(yaw=50)),
+            ("pitch +20", dict(pitch=20)),
+            ("pitch -20", dict(pitch=-20)),
+            ("yaw 20 roll 12 口", dict(yaw=20, roll=12, jaw=0.4)),
+        )
+        for ex in ("neutral", "smile", "angry", "jito", "sad")
+    ],
 }
+COLS = {"expr": 5, "walk": 6}
 
 
 def main():
@@ -116,6 +137,12 @@ def main():
     )
     ap.add_argument("--set", default="basic", choices=list(SETS) + ["all"])
     ap.add_argument("--cell", type=int, default=384)
+    ap.add_argument("--engine", default="chromium", choices=["chromium", "webkit"],
+                    help="webkit で iPhone の Safari に近い描画を見る (要 playwright install webkit)")
+    ap.add_argument("--ctl", action="append", default=[], metavar="ID=VALUE",
+                    help="ビューアの入力 (スライダーなど) をこの値に固定する。何度でも (例: --ctl occSharp=12)")
+    ap.add_argument("--tag", default="", help="出力のファイル名に付ける印 (設定を変えて比べる用)")
+    ap.add_argument("--crop", help="x,y,w,h: 描いた絵 (768 四方) のこの範囲だけを並べる (細部の確認)")
     a = ap.parse_args()
     try:
         font = ImageFont.truetype(FONT, 18)
@@ -123,14 +150,21 @@ def main():
         font = ImageFont.load_default()
     names = list(SETS) if a.set == "all" else [a.set]
     with sync_playwright() as pw:
-        b = pw.chromium.launch(
-            args=["--use-angle=swiftshader", "--enable-unsafe-swiftshader"]
-        )
+        if a.engine == "webkit":
+            b = pw.webkit.launch()
+        else:
+            b = pw.chromium.launch(
+                args=["--use-angle=swiftshader", "--enable-unsafe-swiftshader"]
+            )
         pg = b.new_page(viewport={"width": 1200, "height": 900})
         pg.on("console", lambda m: m.type == "error" and print("console:", m.text))
         rel = OUT.relative_to(EXP).as_posix()
         pg.goto(f"{a.url}?bundle={rel}/bundle/manifest.json")
         pg.wait_for_function("window.app && window.app.bundle && window.app.params")
+        ctl = dict(c.split("=", 1) for c in a.ctl)
+        pg.evaluate(
+            "ctl => { for (const [k, v] of Object.entries(ctl)) document.getElementById(k).value = v; }", ctl
+        )
         for name in names:
             cells = []
             for label, vals in SETS[name]:
@@ -141,31 +175,41 @@ def main():
                     warp=vals.pop("_warp", True),
                 )
                 sharp = vals.pop("_sharp", 4)
+                expr = vals.pop("_expr", "neutral")
+                # 最初の絵は向きが 0 から寄っていく途中で撮れることがある (描くのが遅い設定で起きた) ので長めに待つ
+                wait = 1500 if not cells else 400
                 url = pg.evaluate(
-                    """async ([vals, opts, sharp]) => {
+                    """async ([vals, opts, sharp, expr, wait]) => {
                       const s = document.getElementById('source');
                       if (s.value !== 'slider') { s.value = 'slider'; s.dispatchEvent(new Event('change')); }
                       for (const [k, v] of Object.entries(opts)) document.getElementById(k).checked = v;
                       document.getElementById('blendSharp').value = sharp;
                       for (const [k, v] of Object.entries(vals)) document.getElementById(k).value = v;
                       app.tail.reset();
-                      await new Promise(r => setTimeout(r, 400));
+                      app.expr.set(expr);
+                      app.expr.value = { ...app.expr.target };
+                      await new Promise(r => setTimeout(r, wait));
                       return document.getElementById('view').toDataURL('image/png');
                     }""",
-                    [vals, opts, sharp],
+                    [vals, opts, sharp, expr, wait],
                 )
                 im = Image.open(
                     io.BytesIO(base64.b64decode(url.split(",")[1]))
                 ).convert("RGB")
-                im = im.resize((a.cell, a.cell), Image.LANCZOS)
+                if a.crop:
+                    x, y, w, h = map(int, a.crop.split(","))
+                    im = im.crop((x, y, x + w, y + h))
+                im = im.resize((a.cell, round(a.cell * im.height / im.width)), Image.LANCZOS)
                 ImageDraw.Draw(im).text((6, 6), label, fill=(200, 0, 0), font=font)
                 cells.append(im)
-            cols = 3
+            cols = COLS.get(name, 3)
             rows = (len(cells) + cols - 1) // cols
-            sheet = Image.new("RGB", (cols * a.cell, rows * a.cell), "white")
+            ch = cells[0].height
+            sheet = Image.new("RGB", (cols * a.cell, rows * ch), "white")
             for i, c in enumerate(cells):
-                sheet.paste(c, ((i % cols) * a.cell, (i // cols) * a.cell))
-            path = OUT / f"sheet-viewer-{name}.jpg"
+                sheet.paste(c, ((i % cols) * a.cell, (i // cols) * ch))
+            suffix = ("" if a.engine == "chromium" else f"-{a.engine}") + (f"-{a.tag}" if a.tag else "")
+            path = OUT / f"sheet-viewer-{name}{suffix}.jpg"
             sheet.save(path, quality=90)
             print(path)
         b.close()

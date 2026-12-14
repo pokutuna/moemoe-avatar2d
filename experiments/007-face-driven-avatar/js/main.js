@@ -12,6 +12,7 @@ import {
 import { loadBundle, locate, drawParts, ponytailAt, neckAt } from "./rig.js";
 import { Renderer } from "./renderer.js";
 import { Ponytail } from "./ponytail.js";
+import { EXPRESSIONS, ExpressionState } from "./expression.js";
 
 const $ = (id) => document.getElementById(id);
 const DEG = Math.PI / 180;
@@ -63,6 +64,30 @@ const sliderValue = (id) => Number($(id).value);
   $("jaw").closest("label").before(row);
 }
 
+// 表情のボタン (数字キー 1〜5 でも切り替える)
+{
+  const box = $("expressions");
+  const names = Object.keys(EXPRESSIONS);
+  const select = (name) => {
+    app.expr.set(name);
+    for (const b of box.querySelectorAll("button"))
+      b.setAttribute("aria-pressed", String(b.dataset.name === name));
+  };
+  names.forEach((name, i) => {
+    const b = document.createElement("button");
+    b.textContent = `${i + 1} ${EXPRESSIONS[name].label}`;
+    b.dataset.name = name;
+    b.addEventListener("click", () => select(name));
+    box.append(b);
+  });
+  addEventListener("keydown", (e) => {
+    if (e.target.closest?.("input, select, textarea")) return;
+    const n = Number(e.key);
+    if (n >= 1 && n <= names.length) select(names[n - 1]);
+  });
+  queueMicrotask(() => select("neutral"));
+}
+
 // ---- 状態 ----
 const app = {
   bundle: null,
@@ -76,6 +101,7 @@ const app = {
   source: null,
   mic: null,
   tail: new Ponytail(),
+  expr: new ExpressionState(),
   frame: null,
   params: null,
   last: 0,
@@ -176,7 +202,8 @@ function frame(now) {
   const masks = keys.map((key, i) =>
     $("ponytail").checked && key.ponytail && loc.weights[i] > 1e-4 ? key.ponytail.img : null,
   );
-  drawParts(parts.getContext("2d"), B, loc, p, show());
+  const ex = app.expr.step(dt);
+  drawParts(parts.getContext("2d"), B, loc, p, show(), ex);
 
   // 首の付け根 (roll の軸)。口の中央から下へ (あごの下)
   const mouth = neckAt(B, loc);
@@ -208,6 +235,7 @@ function frame(now) {
     warp: $("warp").checked,
     margin: Number($("margin").value),
     inkSharp: Number($("inkSharp").value),
+    occSharp: Number($("occSharp").value),
   });
 
   // 表示
@@ -225,10 +253,19 @@ function frame(now) {
 }
 
 async function main() {
+  // 束の切り替え。ページを開き直す (表情・入力の設定は既定に戻る)
+  const sel = $("bundle");
+  const cur = new URLSearchParams(location.search).get("bundle") ?? "../009-dense-flow/out/orbit-keys-yaw-dist/bundle/manifest.json";
+  if (![...sel.options].some((o) => o.value === cur)) sel.add(new Option(cur, cur));
+  sel.value = cur;
+  sel.addEventListener("change", () => {
+    const q = new URLSearchParams(location.search);
+    q.set("bundle", sel.value);
+    location.search = q.toString();
+  });
   try {
     // ?bundle=out/<名前>/bundle/manifest.json で別のキャラ・服の束を開く
-    const url = new URLSearchParams(location.search).get("bundle") ?? "out/bundle/manifest.json";
-    app.bundle = await loadBundle(url);
+    app.bundle = await loadBundle(cur);
   } catch (e) {
     $("status").textContent =
       `バンドルを読めない (build/bundle.py を先に実行): ${e.message}`;

@@ -11,6 +11,46 @@ const loadImage = (src) =>
     im.src = src;
   });
 
+/**
+ * 目を囲むレンズを眼鏡の層の不透明度から測る: [左, 上, 右, 下, 枠の上辺の外側] (束の座標)。
+ * 目の中心から上下左右へたどり、最初に当たる枠の内側の端。上は枠を抜けた所 (外側) も。
+ * 眼鏡が無い・枠に当たらない向きは、目の枠 (rect) を少し広げた値で代える
+ */
+function measureLens(k, e) {
+  const [x, y, w, h] = e.rect;
+  const fb = [x - w * 0.3, y - h * 0.25, x + w * 1.3, y + h * 1.2, y - h * 0.45];
+  const g = k.glasses;
+  if (!g?.img) return fb;
+  const [gx, gy, gw, gh] = g.rect;
+  const c = document.createElement("canvas");
+  c.width = gw;
+  c.height = gh;
+  const cx2 = c.getContext("2d", { willReadFrequently: true });
+  cx2.drawImage(g.img, 0, 0, gw, gh);
+  const a = cx2.getImageData(0, 0, gw, gh).data;
+  const op = (px, py) =>
+    px >= 0 && py >= 0 && px < gw && py < gh && a[(py * gw + px) * 4 + 3] > 128;
+  const ex = Math.round(e.center[0] - gx),
+    ey = Math.round(e.center[1] - gy);
+  const walk = (dx, dy) => {
+    let px = ex,
+      py = ey;
+    for (let n = 0; n < 400; n++, px += dx, py += dy) {
+      if (px < 0 || py < 0 || px >= gw || py >= gh) return null;
+      if (op(px, py)) return [px, py];
+    }
+    return null;
+  };
+  const up = walk(0, -1),
+    dn = walk(0, 1),
+    lf = walk(-1, 0),
+    rt = walk(1, 0);
+  if (!up || !dn || !lf || !rt) return fb;
+  let ft = up[1];
+  while (ft > 0 && op(ex, ft - 1)) ft--;
+  return [lf[0] + 1 + gx, up[1] + 1 + gy, rt[0] + gx, dn[1] + gy, ft + gy];
+}
+
 export async function loadBundle(url) {
   const res = await fetch(url);
   if (!res.ok) throw new Error(`${url}: ${res.status}`);
@@ -30,10 +70,11 @@ export async function loadBundle(url) {
           loadImage(dir + k.ponytail.mask).then((im) => (k.ponytail.img = im)),
         );
       await Promise.all(jobs);
+      for (const e of k.eyes) if (e) e.lens = measureLens(k, e);
     }),
   );
   // 密なメッシュ (009 の densify.py) は points / tris を別のバイナリに置く:
-  // 点は 1/8 px の int16 (キー数 × 点数 × 2)、続けて三角形の頂点番号 uint16
+  // 点は 1/8 px の int16 (キー数 × 点数 × 2)、続けて三角形の頂点番号 uint16、あれば occ (uint8)
   await Promise.all(
     m.simplices.map(async (s) => {
       if (!s.mesh) {
@@ -50,6 +91,11 @@ export async function loadBundle(url) {
         Float32Array.from(pts.subarray(k * n2, (k + 1) * n2), (v) => v / 8),
       );
       s.tris = new Uint16Array(buf.slice(pts.byteLength), 0, s.mesh.nt);
+      // occ (あれば): 点ごとの「キーどうしで線が合わない」度合い。三角形の後ろ、4 バイト境界から uint8 で点の数だけ
+      if (s.mesh.occ) {
+        const off = pts.byteLength + Math.ceil((s.mesh.nt * 2) / 4) * 4;
+        s.occ = Float32Array.from(new Uint8Array(buf, off, s.mesh.n), (v) => v / 255);
+      }
     }),
   );
   const ys = m.keys.map((k) => k.pose[0]),
@@ -158,14 +204,26 @@ function blend(bundle, loc, get) {
  * @param {CanvasRenderingContext2D} ctx  バンドルと同じ大きさ。透明で描く
  * @param {import("./params.js").AvatarParams} p
  * @param {{eyes:boolean, mouth:boolean}} show
+ * @param {import("./expression.js").Expression} ex  表情
  */
-export function drawParts(ctx, bundle, loc, p, show) {
+export function drawParts(ctx, bundle, loc, p, show, ex) {
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.clearRect(0, 0, ctx.canvas.width, ctx.canvas.height);
   const lc = blend(bundle, loc, (k) => k.line_color);
   const line = rgb(lc ? lc.mix((v) => v) : [20, 20, 20]);
   const mb = blend(bundle, loc, (k) => k.mouth);
   const thick = mb ? mb.mix((m) => m.thickness) : 12;
+  const mouthX = mb ? (mb.mix((m) => m.left)[0] + mb.mix((m) => m.right)[0]) / 2 : ctx.canvas.width / 2;
+  // 目ごとの、顔の内側 (眉頭・目頭) の向き。もう片方の目の方。片目しか無ければ口の方
+  const eyeC = [0, 1].map((i) => blend(bundle, loc, (k) => k.eyes[i])?.mix((e) => e.center));
+  const inner = (i) => {
+    const o = eyeC[1 - i];
+    const c = eyeC[i];
+    if (!c) return i === 0 ? 1 : -1;
+    return Math.sign((o ? o[0] : mouthX) - c[0]) || (i === 0 ? 1 : -1);
+  };
+  if (show.eyes) for (const i of [0, 1]) drawBrow(ctx, bundle, loc, i, inner(i), ex, line);
+  const eyeInfo = [];
   if (show.eyes)
     for (const i of [0, 1]) {
       const eb = blend(bundle, loc, (k) => k.eyes[i]);
@@ -175,12 +233,14 @@ export function drawParts(ctx, bundle, loc, p, show) {
         center: eb.mix((e) => e.center),
         w: eb.mix((e) => e.w),
         h: eb.mix((e) => e.h),
+        lens: eb.mix((e) => e.lens),
         // 重いキーから順に重ね、あとのものほど薄く: 結果は Σ w img / Σ w
         imgs: [...eb.items]
           .sort((a, b) => b.w - a.w)
           .map((it) => ({ img: it.v.img, w: it.w })),
       };
       ctx.globalAlpha = 1;
+      const alpha = Math.min(1, eb.sw * 1.5);
       drawEye(
         ctx,
         e,
@@ -189,8 +249,11 @@ export function drawParts(ctx, bundle, loc, p, show) {
         p.gazeY,
         line,
         thick,
-        Math.min(1, eb.sw * 1.5),
+        alpha,
+        ex,
+        inner(i),
       );
+      eyeInfo.push({ e, alpha, inner: inner(i) });
     }
   if (show.mouth && mb) {
     const m = {
@@ -199,7 +262,118 @@ export function drawParts(ctx, bundle, loc, p, show) {
       mid: mb.mix((m) => m.mid),
       thickness: thick,
     };
-    drawMouth(ctx, m, p.mouthOpen, p.mouthRound, p.yaw, line);
+    drawMouth(ctx, m, p.mouthOpen, p.mouthRound, p.yaw, line, ex.mouthCurve);
+  }
+  drawMarks(ctx, eyeInfo, ex, line, thick);
+  ctx.globalAlpha = 1;
+}
+
+// ---- 眉 ----
+// 眉は build/brows.py で土台から消し、キーごとに芯の両端 a (眉頭), b (眉尻)、中ほどの点 mid、太さを持つ。
+// 値をキーの重みで混ぜ、表情の分だけ回し・上下に動かし・反りを変えて、太い線で描き直す (口と同じ)
+
+function drawBrow(ctx, bundle, loc, i, innerSign, ex, line) {
+  const bb = blend(bundle, loc, (k) => k.brows?.[i]);
+  if (!bb) return;
+  const a = bb.mix((b) => b.a),
+    b = bb.mix((b) => b.b),
+    m = bb.mix((b) => b.mid),
+    thick = bb.mix((b) => b.thick);
+  const eb = blend(bundle, loc, (k) => k.eyes[i]);
+  const eh = eb?.mix((e) => e.h) ?? 70;
+  const c = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+  // 反り: 弦の中点から mid へのずれ。平らにするほど縮める
+  const sag = [(m[0] - c[0]) * (1 - ex.browFlat), (m[1] - c[1]) * (1 - ex.browFlat)];
+  // 眉頭が画面の右 (innerSign > 0) なら、時計回り (canvas の + の角) で眉頭が下がる
+  const t = ((ex.browTilt * Math.PI) / 180) * innerSign;
+  const co = Math.cos(t),
+    si = Math.sin(t);
+  const dy = -ex.browLift * eh;
+  const tf = (p) => {
+    const x = p[0] - c[0],
+      y = p[1] - c[1];
+    return [c[0] + co * x - si * y, c[1] + si * x + co * y + dy];
+  };
+  let A = tf(a),
+    B = tf(b),
+    M = tf([c[0] + sag[0], c[1] + sag[1]]);
+  // 下げても眼鏡の枠の上辺には触れさせない。表情の無い眉がもともと枠にかかる向きでは、それより下げない
+  if (eb) {
+    const limit = eb.mix((e) => e.lens[4]) - thick * 0.8;
+    const low = (p, q, r) => curveBottom(p, q, r) + thick / 2;
+    const allowed = Math.max(limit, low(a, b, m));
+    const over = low(A, B, M) - allowed;
+    if (over > 0) [A, B, M] = [A, B, M].map((p) => [p[0], p[1] - over]);
+  }
+  // 2 次ベジエが t = 0.5 で M を通る制御点
+  const C = [2 * M[0] - (A[0] + B[0]) / 2, 2 * M[1] - (A[1] + B[1]) / 2];
+  ctx.globalAlpha = Math.min(1, bb.sw * 1.5);
+  ctx.strokeStyle = line;
+  ctx.lineCap = "round";
+  ctx.lineWidth = thick;
+  ctx.beginPath();
+  ctx.moveTo(...A);
+  ctx.quadraticCurveTo(...C, ...B);
+  ctx.stroke();
+  ctx.globalAlpha = 1;
+}
+
+/** 両端 A, B を通り、t = 0.5 で M を通る 2 次ベジエのいちばん下 (y の最大) */
+function curveBottom(A, B, M) {
+  const cy = 2 * M[1] - (A[1] + B[1]) / 2;
+  let y = Math.max(A[1], B[1]);
+  for (let t = 0.1; t < 1; t += 0.1)
+    y = Math.max(y, (1 - t) ** 2 * A[1] + 2 * (1 - t) * t * cy + t * t * B[1]);
+  return y;
+}
+
+// ---- 記号 (怒りマーク・涙) ----
+
+function drawMarks(ctx, eyes, ex, line, thick) {
+  if (!eyes.length) return;
+  ctx.lineCap = "round";
+  ctx.lineJoin = "round";
+  if (ex.anger > 0.01) {
+    // 怒りマーク: 画面右の目の斜め上 (額の端)。4 つの弧が中心へふくらむ
+    const it = eyes[eyes.length - 1];
+    const { e } = it;
+    const r = e.h * 0.42 * (0.6 + 0.4 * ex.anger);
+    const x = e.center[0] + e.w * 1.25,
+      y = e.center[1] - e.h * 2.1;
+    ctx.globalAlpha = Math.min(1, ex.anger * 1.5);
+    ctx.strokeStyle = "#e0333d";
+    ctx.lineWidth = Math.max(4, thick * 0.55);
+    for (const [sx, sy] of [
+      [1, 1],
+      [1, -1],
+      [-1, 1],
+      [-1, -1],
+    ]) {
+      ctx.beginPath();
+      ctx.moveTo(x + sx * r * 0.25, y + sy * r);
+      ctx.quadraticCurveTo(x + sx * r * 0.25, y + sy * r * 0.25, x + sx * r, y + sy * r * 0.25);
+      ctx.stroke();
+    }
+  }
+  if (ex.tear > 0.01) {
+    // 涙: 目尻の下 (頬の上) のしずく
+    for (const { e, alpha, inner } of eyes) {
+      const r = e.h * 0.11;
+      const x = e.center[0] - inner * e.w * 0.42,
+        y = e.rect[1] + e.rect[3] + e.h * 0.28 + (1 - ex.tear) * e.h * -0.2;
+      ctx.globalAlpha = alpha * Math.min(1, ex.tear * 1.5);
+      ctx.beginPath();
+      ctx.moveTo(x, y - r * 1.9);
+      ctx.quadraticCurveTo(x + r * 1.1, y - r * 0.5, x + r, y);
+      ctx.arc(x, y, r, 0, Math.PI);
+      ctx.quadraticCurveTo(x - r * 1.1, y - r * 0.5, x, y - r * 1.9);
+      ctx.closePath();
+      ctx.fillStyle = "#8fd0f5";
+      ctx.fill();
+      ctx.strokeStyle = "#3a8fd0";
+      ctx.lineWidth = Math.max(2.5, thick * 0.3);
+      ctx.stroke();
+    }
   }
   ctx.globalAlpha = 1;
 }
@@ -208,29 +382,84 @@ export function drawParts(ctx, bundle, loc, p, show) {
  * 瞳を下端を軸に縦につぶし、ほぼ閉じたら弧の線 (閉じた目) に替える。
  * 眼鏡は瞳より手前の層 (renderer が後から重ねる) なので、ここで何をしても枠は欠けない
  */
-function drawEye(ctx, e, blink, gx, gy, line, thick, alpha) {
+function drawEye(ctx, e, blink, gx, gy, line, thick, alpha, ex, innerSign) {
   const [x, y, w, h] = e.rect;
   const ox = gx * e.w * 0.12,
     oy = gy * e.h * 0.08;
   const open = 1 - blink;
   const bottom = y + h;
   const fade = Math.min(1, Math.max(0, (blink - 0.7) / 0.2)); // 0.7〜0.9 で閉じた線に替える
-  if (fade < 1) {
+  const happy = Math.max(0, Math.min(1, ex.happy));
+  const pupilA = alpha * (1 - fade) * (1 - happy);
+  if (pupilA > 0.001) {
     const hh = h * Math.max(open, 0.08);
+    const top = bottom - hh + oy * open;
+    // 上まぶた: 瞳の上を、目頭か目尻へ傾いた線で隠す (怒り・ジト目・悲しみ)
+    const lid = Math.max(0, Math.min(0.9, ex.lid));
+    const cx = e.center[0] + ox;
+    const slope = Math.tan((ex.lidTilt * Math.PI) / 180) * innerSign;
+    const y0 = top + lid * hh;
+    const lidY = (px) => y0 + (px - cx) * slope;
+    ctx.save();
+    if (lid > 0.001) {
+      ctx.beginPath();
+      ctx.moveTo(x - w, lidY(x - w));
+      ctx.lineTo(x + 2 * w, lidY(x + 2 * w));
+      ctx.lineTo(x + 2 * w, bottom + h);
+      ctx.lineTo(x - w, bottom + h);
+      ctx.closePath();
+      ctx.clip();
+    }
     let acc = 0;
     for (const it of e.imgs) {
       acc += it.w;
-      ctx.globalAlpha = alpha * (1 - fade) * (it.w / acc);
-      ctx.drawImage(it.img, x + ox, bottom - hh + oy * open, w, hh);
+      ctx.globalAlpha = pupilA * (it.w / acc);
+      ctx.drawImage(it.img, x + ox, top, w, hh);
+    }
+    ctx.restore();
+    if (lid > 0.001) {
+      // まぶたの線: 瞳より少し広い直線。傾けると端が枠の上に出るので、レンズの内側で切る。
+      // 楕円は枠の太さの半分だけ広げる (はみ出した分は手前の眼鏡の層が隠す)
+      const half = e.w * 0.62;
+      const [l, t, r, b, ft] = e.lens;
+      const m = (t - ft) / 2;
+      ctx.save();
+      ctx.beginPath();
+      ctx.ellipse((l + r) / 2, (t + b) / 2, (r - l) / 2 + m, (b - t) / 2 + m, 0, 0, Math.PI * 2);
+      ctx.clip();
+      ctx.globalAlpha = pupilA * Math.min(1, lid * 5);
+      ctx.lineCap = "round";
+      ctx.lineWidth = Math.max(5, thick * 0.8);
+      ctx.strokeStyle = line;
+      ctx.beginPath();
+      ctx.moveTo(cx - half, lidY(cx - half));
+      ctx.lineTo(cx + half, lidY(cx + half));
+      ctx.stroke();
+      ctx.restore();
     }
   }
-  if (fade > 0) {
+  if (happy > 0) {
+    // 笑った閉じ目: 上にふくらむ弧
+    const cx = e.center[0],
+      cy = y + h * 0.62;
+    const half = e.w * 0.6,
+      sag = e.h * 0.13;
+    ctx.globalAlpha = alpha * happy;
+    ctx.lineCap = "round";
+    ctx.lineWidth = Math.max(5, thick * 0.75);
+    ctx.strokeStyle = line;
+    ctx.beginPath();
+    ctx.moveTo(cx - half, cy + sag * 0.6);
+    ctx.quadraticCurveTo(cx, cy - sag * 2.0, cx + half, cy + sag * 0.6);
+    ctx.stroke();
+  }
+  if (fade > 0 && happy < 1) {
     // 閉じた目: 下にふくらむ弧。太さは口の線と同じくらい
     const cx = e.center[0],
       cy = y + h * 0.72;
     const half = e.w * 0.6,
       sag = e.h * 0.12;
-    ctx.globalAlpha = alpha * fade;
+    ctx.globalAlpha = alpha * fade * (1 - happy);
     ctx.lineCap = "round";
     ctx.lineWidth = Math.max(5, thick * 0.75);
     ctx.strokeStyle = line;
@@ -279,7 +508,7 @@ export function mouthShape(o, r, s) {
  * open 開き 0〜1、round すぼめ 0〜1。
  * yaw (度): 横を向くと両端の間が縮むので、縦の大きさは正面の幅に戻して決める
  */
-function drawMouth(ctx, m, open, round, yaw, line) {
+function drawMouth(ctx, m, open, round, yaw, line, curve = 1) {
   const { left: L, right: R, mid: P } = m;
   const M = lerp2(L, R, 0.5);
   const dx = R[0] - L[0],
@@ -289,7 +518,8 @@ function drawMouth(ctx, m, open, round, yaw, line) {
   const ex = [dx / len, dy / len],
     ey = [-dy / len, dx / len];
   const vs = half / Math.max(0.55, Math.cos((yaw * Math.PI) / 180)); // 縦の単位
-  const s = ((P[0] - M[0]) * ey[0] + (P[1] - M[1]) * ey[1]) / vs;
+  // curve: 表情で閉じた口の反りを変える (1 で元の絵の笑った口、− でへの字)
+  const s = (((P[0] - M[0]) * ey[0] + (P[1] - M[1]) * ey[1]) / vs) * curve;
   const [cx, cy, ux, du, lx, dl] = mouthShape(
     Math.max(0, Math.min(1, open)),
     Math.max(0, Math.min(1, round)),

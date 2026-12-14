@@ -3,7 +3,7 @@ type: Finding
 title: 口を描いた部品にする
 description: 回転動画の各フレームから口を見つけて消し、口の両端・中央・線の太さだけを残して、口はブラウザで線を描いて乗せた。単純な線のデフォルメ絵では、描いた口が元の絵になじみ、素材は土台の絵 + 数 KB の基準点で済んだ。状態ごとに絵を持つ掛け算を、部品の足し算に変えられる。キーを混ぜるときは、部品をキーごとに描いてから混ぜると二重になり、値を混ぜて出力の座標で 1 回だけ描くと消えた (2026-12-10)。母音の口は、閉じ・あ・う の 3 つの形を、開きとすぼめの 2 つの値で混ぜて描けた。あ は丸い口にし、小さく開くあいだは半月、大きく開くと丸になるよう混ぜ方を分けた。お は あ と う の中間、い・え は小さく開いた あ で代わりにする (2026-12-13)
 tags: [animation, segmentation]
-timestamp: 2026-12-13T12:00:00+09:00
+timestamp: 2026-12-14T02:00:00+09:00
 sources:
   - wiki/notes/20261210-face-driven-avatar.md
   - experiments/007-face-driven-avatar/README.md
@@ -82,6 +82,8 @@ sources:
 - [記録 (2026-10-13)](../notes/20261013-orbit-experiments.md)
 - [線画のフレーム間の対応](line-art-frame-correspondence.md)
 - [目を描いた部品にする](eyes-as-drawn-part.md)
+- [表情を部品の値の組にする](expression-as-part-values.md) — 眉も同じく値にして描き直し、表情を値の組で切り替えた
 - [目・口の部品と重ね順](../ideas/face-parts-layering.md)
 - [部品の分け方 (配布の形)](../ideas/part-split-for-distribution.md)
 - [あいびぃ氏の事例](../research/2d-avatar-ivy432hz.md)
+- [部品を消した跡・描き足した部品に汚れを残さない](erase-without-debris.md) — 消した跡のにじみ・はみ出しの作り方・見つけ方・消し方

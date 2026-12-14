@@ -7,7 +7,11 @@
 1. まばらなメッシュで、単体の各キーを平均の形 (M) に寄せる (区分アフィン)
 2. 寄せた絵どうしに残るずれを DIS のフローで測る (単体の 1 つめのキーを基準に、ほかのキーへ)
 3. M の上に s px おきの格子を置き、格子点ごとに各キーでの位置を「まばらなメッシュの写像 + 残りのずれ」で決める
+   --signal dist で、灰色の絵ではなく「線からの距離」の絵で測る (塗りの中でもずれが決まり、折れが減る。README)
 4. どれかのキーで裏返る三角形の周りは、フローを近くの平均へ寄せつつ縮める (まばらな写像は裏返らない)
+5. 格子でキーを M に寄せ直し、キーどうしの線のずれを測る。束全体の数は out の 1 つ上の densify-metrics.json に。
+   線が合わない所 (片方のキーにしか無い線、ずれの残る線) は点ごとの occ としてメッシュのバイナリに足す。
+   ビューアは occ の大きい所で色の重みを尖らせ、半々に混ぜない (スライダー occSharp)
 
 ビューアはそのまま使える (単体の points / tris の形は同じ。点が多いので points と tris は別のバイナリに置く)。
 キーの絵・瞳・眼鏡などは元の束のものをそのまま写す。
@@ -84,6 +88,61 @@ def make_dis(kind: str):
     return d
 
 
+def flow_signal(g: np.ndarray, args) -> np.ndarray:
+    """DIS に渡す 1 チャンネルの絵。
+
+    gray: 灰色の絵そのまま。平らな塗りの中は値が変わらず、ずれが測れない
+    dist: 線 (args.dark より暗い画素) からの距離を args.dist_clip px で頭打ちにした絵。線が 0、塗りの中ほど明るい。
+          塗りの中でも線までの距離で値が変わるので、線と線を合わせる向きにずれが決まる
+    mix:  gray と dist の平均。塗りの色の違い (髪と肌) も残す
+    """
+    if args.signal == "gray":
+        return g
+    line = (g < args.dark).astype(np.uint8)
+    d = cv2.distanceTransform(1 - line, cv2.DIST_L2, 5)
+    d = (np.minimum(d, args.dist_clip) * (255 / args.dist_clip)).astype(np.uint8)
+    if args.signal == "dist":
+        return d
+    return ((g.astype(np.uint16) + d) // 2).astype(np.uint8)
+
+
+def line_offset(
+    pos: np.ndarray, grays: list[np.ndarray], gx: np.ndarray, valid: np.ndarray, args
+) -> tuple[float, float, np.ndarray]:
+    """格子の写像で各キーを平均の形に寄せたとき、キーどうしの線がどれだけずれるか。
+
+    キーの組ごとに、片方の線の画素から、もう片方の一番近い線までの距離を測る (両向き)。
+    片方にしか無い線 (耳など) で値が跳ねないよう、距離は 10px で頭打ちにする。
+    戻り値: (距離の平均 px, 3px より離れた線の画素の割合, 合わない所の地図 (S, S) 0〜1)。
+    地図は、どれかのキーの線が他のキーの線から 3px より離れている画素を印にし、周りへぼかしたもの。
+    ビューアはここで色の重みを尖らせ、合わない線を半々に混ぜない (二重の線と灰色の汚れを避ける)
+    """
+    K, S = len(grays), grays[0].shape[0]
+    n = len(gx)
+    fi = np.interp(np.arange(S), gx, np.arange(n)).astype(np.float32)
+    mx, my = np.meshgrid(fi, fi)
+    lines, dts = [], []
+    for k in range(K):
+        grid = pos[k].reshape(n, n, 2).astype(np.float32)
+        m = cv2.remap(grid, mx, my, cv2.INTER_LINEAR)
+        w = cv2.remap(grays[k], m[..., 0], m[..., 1], cv2.INTER_LINEAR, borderValue=255)
+        ln = (w < args.dark) & valid
+        lines.append(ln)
+        dts.append(cv2.distanceTransform((~ln).astype(np.uint8), cv2.DIST_L2, 5))
+    ds = []
+    far = np.zeros((S, S), np.float32)
+    for i in range(K):
+        for j in range(K):
+            if i != j and lines[i].any():
+                ds.append(np.minimum(dts[j][lines[i]], 10))
+                far[lines[i] & (dts[j] > 3)] = 1
+    occ = np.clip(cv2.GaussianBlur(far, (0, 0), args.occ_sigma) * 4, 0, 1)
+    if not ds:
+        return 0.0, 0.0, occ
+    d = np.concatenate(ds)
+    return float(d.mean()), float((d > 3).mean()), occ
+
+
 def residual_flow(
     w0: np.ndarray, wk: np.ndarray, valid: np.ndarray, args
 ) -> tuple[np.ndarray, float]:
@@ -93,10 +152,11 @@ def residual_flow(
     --trust all (既定) は DIS の結果をそのまま使う。線画ではこちらの方が線がそろった (README)
     """
     dis = make_dis(args.dis)
-    f = dis.calc(w0, wk, None)
+    s0, sk = flow_signal(w0, args), flow_signal(wk, args)
+    f = dis.calc(s0, sk, None)
     S = w0.shape[0]
     ys, xs = np.mgrid[0:S, 0:S].astype(np.float32)
-    b = dis.calc(wk, w0, None)
+    b = dis.calc(sk, s0, None)
     bx = cv2.remap(b, xs + f[..., 0], ys + f[..., 1], cv2.INTER_LINEAR)
     err = np.hypot(f[..., 0] + bx[..., 0], f[..., 1] + bx[..., 1])
     dark = ((w0 < args.dark) | (wk < args.dark)).astype(np.uint8)
@@ -139,7 +199,7 @@ def sample(arr: np.ndarray, q: np.ndarray) -> np.ndarray:
 
 def densify(
     P: np.ndarray, tris: np.ndarray, grays: list[np.ndarray], S: int, args
-) -> tuple[np.ndarray, np.ndarray, list[float]]:
+) -> tuple[np.ndarray, np.ndarray, list[float], int, list[float], np.ndarray]:
     maps, hole = tri_maps(P, tris, S)
     K = len(grays)
     warped = [
@@ -203,12 +263,14 @@ def densify(
         avg = (P_[:, :-2, 1:-1] + P_[:, 2:, 1:-1] + P_[:, 1:-1, :-2] + P_[:, 1:-1, 2:]) / 4
         U = np.where(mark[None, ..., None], avg * args.decay, U)
         pos, ok, bad = place(U)
+    *offset, occ_map = line_offset(pos, grays, gx, valid, args)
+    occ = sample(occ_map[..., None], G)[:, 0]
     keep = ok[T].all(1) & (~bad | args.keep_folded)
     bad &= ok[T].all(1)
     folded = int(bad.sum())
     T = T[keep]
     used, inv = np.unique(T, return_inverse=True)
-    return pos[:, used], inv.reshape(-1, 3).astype(np.uint16), confs[1:], folded
+    return pos[:, used], inv.reshape(-1, 3).astype(np.uint16), confs[1:], folded, offset, occ[used]
 
 
 def main() -> None:
@@ -248,6 +310,12 @@ def main() -> None:
     ap.add_argument(
         "--keep-folded", action="store_true", help="ならしても裏返る三角形を捨てずに残す"
     )
+    ap.add_argument(
+        "--signal", choices=["gray", "dist", "mix"], default="gray",
+        help="フローを測る絵 (flow_signal の説明)",
+    )
+    ap.add_argument("--occ-sigma", type=float, default=4, help="合わない所の地図をぼかす σ (px)")
+    ap.add_argument("--dist-clip", type=float, default=16, help="dist の距離の頭打ち (px)")
     ap.add_argument("--max-flow", type=float, default=20)
     ap.add_argument("--fill-sigma", type=float, default=12)
     ap.add_argument(
@@ -263,6 +331,7 @@ def main() -> None:
     m = json.loads((src / "manifest.json").read_text())
     S = m["size"]
     grays = {}
+    stats = []
     for si, s in enumerate(m["simplices"]):
         if args.only and si not in args.only:
             continue
@@ -272,20 +341,36 @@ def main() -> None:
         for k in s["keys"]:
             if k not in grays:
                 grays[k] = key_gray(src, m["keys"][k])
-        pos, T, confs, folded = densify(P, tris, [grays[k] for k in s["keys"]], S, args)
+        pos, T, confs, folded, offset, occ = densify(P, tris, [grays[k] for k in s["keys"]], S, args)
+        stats.append({"simplex": si, "folded": folded, "offset": offset[0], "far": offset[1]})
         name = f"mesh/s{si:03d}.bin"
         (out / "mesh").mkdir(exist_ok=True)
         # 点は 1/8 px の int16 (キー数 × 点数 × 2)、続けて三角形の頂点番号 uint16
         with open(out / name, "wb") as fp:
             fp.write(np.round(pos * 8).astype(np.int16).tobytes())
             fp.write(T.tobytes())
-        s["mesh"] = {"src": name, "n": int(pos.shape[1]), "nt": int(T.size)}
+            if T.size % 2:  # uint16 の続きを 4 バイト境界にそろえる
+                fp.write(b"\0\0")
+            fp.write(np.round(occ * 255).astype(np.uint8).tobytes())
+        # occ: 点ごとの「キーどうしで線が合わない」度合い (uint8, 255 = 合わない)。三角形の後ろに置く
+        s["mesh"] = {"src": name, "n": int(pos.shape[1]), "nt": int(T.size), "occ": True}
         s["points"], s["tris"] = [], []
         poses = [m["keys"][k]["pose"] for k in s["keys"]]
         print(
-            f"simplex {si} {poses}: {pos.shape[1]} points, {len(T)} tris, {folded} folded, flow conf {[round(c, 2) for c in confs]}"
+            f"simplex {si} {poses}: {pos.shape[1]} points, {len(T)} tris, {folded} folded, "
+            f"line offset {offset[0]:.2f}px (>3px {offset[1]:.1%}), flow conf {[round(c, 2) for c in confs]}"
         )
     (out / "manifest.json").write_text(json.dumps(m, ensure_ascii=False))
+    # 束全体の数 (束どうしを比べる用)
+    summary = {
+        "args": {k: v for k, v in vars(args).items() if k not in ("bundle", "out")},
+        "folded": int(sum(x["folded"] for x in stats)),
+        "offset": float(np.mean([x["offset"] for x in stats])),
+        "far": float(np.mean([x["far"] for x in stats])),
+        "simplices": stats,
+    }
+    (out.parent / "densify-metrics.json").write_text(json.dumps(summary, ensure_ascii=False, indent=1))
+    print(f"folded {summary['folded']}, line offset {summary['offset']:.2f}px, >3px {summary['far']:.1%}")
     print(f"-> {out}")
 
 

@@ -3,7 +3,7 @@ type: Idea
 title: 動画で作って動画で消し、フレームは決まった手順で直す流れ
 description: 動画生成 → 動画編集で 1 種類ずつ消す → フレームを切り出す → 背景の白抜き・部品の微修正を決まった手順で → 展開、という作り方の案。キーを 1 枚ずつ AI で編集して 20° おきにつなぐと角度間で絵がぶれて二重に見えたが、回転動画をまるごと動画編集で消すと全フレームで揃った (006) ことから。007 で上下を向く動画 (hailuo-3-max) からキーを足した。正面から上を向かせると左右に振れ、先頭 + 末尾の固定で止まったが目の描き方が変わり、1 枚だけ画像編集で直した
 tags: [video-generation, segmentation, morphing]
-timestamp: 2026-12-10T23:50:00+09:00
+timestamp: 2026-12-14T03:00:00+09:00
 resource: experiments/006-ai-part-removal/
 status: open
 ---
@@ -53,3 +53,4 @@ status: open
 - [AI でパーツを切り出す実験](ai-part-separation.md)
 - [目・口の部品と重ね順](face-parts-layering.md)
 - [画像生成でキーフレームを作る](keyframes-by-image-generation.md)
+- [段に分けて自動で確かめる作り方](staged-build-flow.md) — 生成と処理を段に分け、段ごとに数で測る検査が外れたら自動でやり直す案

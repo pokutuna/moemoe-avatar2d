@@ -228,6 +228,7 @@ AVATAR_OUT=out/<name> uv run experiments/007-face-driven-avatar/build/sheet.py
 - `eyes=oo` (瞳が 2 つ) であること。ただし |yaw| が 55 以上の行は、奥の目が隠れるので `eyes=o-` か `eyes=-o` でもよい
 - `mouth=o` であること
 - 眼鏡ありの絵のときは `glasses=` の数が 0 より大きいこと。眼鏡なしの絵のときは 0 であること
+- 最後の行 `keys N, debris px total M, keys with debris K, ...` を記録する (消した跡の汚れ。いまのキャラでは 109 キーのうち K=3)。K が N の 1 割を超えたら、`debris=` の大きい行の `out/<name>/layers/<id>/debris.png` (汚れの画素) と `base.jpg` を README の「残っている問題」に記録して先へ進む。止めない
 
 `out/<name>/sheet-layers.jpg` を開く。各行は左から「元 / 土台 / 土台+瞳+眼鏡 / 土台+眼鏡 / 眼鏡だけ」。
 
@@ -256,6 +257,17 @@ jq '{keys: (.keys|length), ponytail: ([.keys[]|select(.ponytail)]|length), glass
 - `glasses` が、眼鏡ありの絵なら 25、眼鏡なしの絵なら 0
 - `ponytail` が 25。0 のときはおさげが揺れないだけで、ほかは動く。髪の色を変えた絵ならそのまま進む。変えていないのに 0 なら止める
 
+続けて、表情で動かす眉を測って土台から消す。`bundle.py` を実行し直したら、これも毎回実行し直す。
+
+```bash
+AVATAR_OUT=out/<name> uv run experiments/007-face-driven-avatar/build/brows.py --sheet
+```
+
+出力の 1 行目が `眉 <本数> 本 / キー <キーの数>` であること。続く `見つからない:` の行は前髪に隠れた眉なので、そのまま進む。
+本数が 0 のときは表情で眉が動かないだけで、ほかは動く (眉が前髪の線とつながって描かれた絵など)。
+`out/<name>/sheet-brows.jpg` で、左の赤く塗った所が眉であり、右の絵で眉が消えていることを確かめる。
+眉でない所 (前髪の線、眼鏡の枠) が赤ければ、表情で線が動いて見えるだけで束はそのまま使える。
+
 ## 手順 5: ビューアで確かめる
 
 ```bash
@@ -266,6 +278,7 @@ AVATAR_OUT=out/<name> uv run experiments/007-face-driven-avatar/build/capture.py
 
 - basic: 9 コマすべてにキャラが出ていて、左右の向き・口の開き・閉じ目・ウインクが見出しのとおりになっている。口や輪郭が二重になっていない
 - tilt: 「眼鏡なし」のコマで眼鏡が消えている (眼鏡なしの絵ならどのコマにも眼鏡が無い)
+- expr (`sheet-viewer-expr.jpg`): 列の見出し (neutral, smile, angry, jito, sad) のとおりに目と口が変わっている。眉が二重に見えるコマや、眉が動かないコマがあっても、表情の値が絵に合っていないだけなので止めない
 
 満たさなければ、どのコマが違うかを記録して止める。
 

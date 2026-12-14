@@ -268,6 +268,9 @@ def main() -> None:
         kd.mkdir()
         shutil.copy(lay / "base.jpg", kd / "base.jpg")
         key = {"id": r["id"], "pose": r["pose"], "base": f"k{i:02d}/base.jpg"}
+        if (lay / "face.jpg").exists():  # 010: 部品つきの元の絵 (眉を測る元。土台には眉が無い)
+            shutil.copy(lay / "face.jpg", kd / "face.jpg")
+            key["face"] = f"k{i:02d}/face.jpg"
         if r["id"] in measured:
             # label: 素材で付けた向き (フレーム番号からの値)。pose は測った値
             key["label"] = r["pose"]

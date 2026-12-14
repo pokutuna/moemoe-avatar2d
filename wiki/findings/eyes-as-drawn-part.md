@@ -3,7 +3,7 @@ type: Finding
 title: 目を描いた部品にする (メガネの枠と接する瞳)
 description: 回転動画の各フレームから瞳を消し、楕円 (中心・幅・高さ・傾き) だけを残して、瞳はブラウザで描いてまばたきさせた。開いた目は元の絵になじんだ。瞳がメガネの枠と接する絵では、瞳を「線より太い黒」として拾えば枠を巻き込まずに取れるが、瞳に隠れていた枠は元の絵に無いため、消すと枠が切れ、閉じ目で見える。フレームごとの自動補修は 3 方式とも失敗した。2026-12-10 に、動画編集で眼鏡を消した動画との差で眼鏡を瞳より手前の層にし、欠けた枠を眼鏡だけのマスクの上で結ぶと、閉じ目でも枠が切れなくなった
 tags: [animation, segmentation]
-timestamp: 2026-12-10T21:45:00+09:00
+timestamp: 2026-12-14T02:00:00+09:00
 sources:
   - wiki/notes/20261210-face-driven-avatar.md
   - experiments/007-face-driven-avatar/README.md
@@ -62,3 +62,4 @@ sources:
 - [線画のフレーム間の対応](line-art-frame-correspondence.md)
 - [目・口の部品と重ね順](../ideas/face-parts-layering.md)
 - [あいびぃ氏の事例](../research/2d-avatar-ivy432hz.md)
+- [部品を消した跡・描き足した部品に汚れを残さない](erase-without-debris.md) — 消した跡のにじみ・はみ出しの作り方・見つけ方・消し方

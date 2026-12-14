@@ -3,7 +3,7 @@ type: Research
 title: 元絵づくりの画像生成モデルと手法 (2026-10 時点、2026-12 追記)
 description: 本線で画像生成を使うのは元絵だけ (格子点は H3 の動画から取る)。元絵を作るための画像生成モデルの比較 (Arena のアニメ部門の順位、OpenRouter で使えるモデル、アニメ特化モデルとライセンス)、2026-12 の追記 (GPT Image 2.6, Nano Banana 3, MiniMax H3 Image など新モデルと、部品づくりに効く透過背景・参照枚数・seed の対応表)、ラフの清書・画風の寄せ方、1-2 枚から三面図を作る方法とプロンプト (別案用)、未調査の項目
 tags: [image-generation, openrouter, license, prior-art]
-timestamp: 2026-12-10T21:30:00+09:00
+timestamp: 2026-12-13T18:00:00+09:00
 sources:
   - https://arena.ai/leaderboard/text-to-image/cartoon
   - https://arena.ai/leaderboard/text-to-image
@@ -231,6 +231,8 @@ Change the character's design (face, hair, outfit) to match image 2.
 ## 1-2 枚から三面図・設定画を作る
 
 本線では使わない。設定画やキャラの見た目の確認、別案を試すときのための記録 ([位置づけ](#計画の中での位置づけ))。
+
+2026-12 追記: 設定画 (三面図・表情差分) の作り方と先行例は [設定画を画像生成で作るノウハウ](character-sheet-generation.md) にまとめた。
 
 ### 編集モデルに 1 枚のシートで描かせる
 

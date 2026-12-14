@@ -21,6 +21,9 @@
   #info { color: #888; font-size: 12px; }
   .vowels { display: flex; gap: 4px; }
   .vowels button { flex: 1; }
+  #expressions { display: flex; gap: 4px; flex-wrap: wrap; }
+  #expressions button { flex: 1; padding: 6px 4px; }
+  #expressions button[aria-pressed="true"] { background: #e8577a; color: #fff; border-color: #e8577a; }
 </style>
 </head>
 <body>
@@ -31,6 +34,21 @@
 <aside>
   <div id="info"></div>
   <div id="status"></div>
+  <fieldset>
+    <legend>束 (土台の作り方)</legend>
+    <select id="bundle">
+      <option value="../009-dense-flow/out/orbit-keys-yaw-dist/bundle/manifest.json">A+. A の対応を線の位置で測り直し、線が合わない所は混ぜない (いちばん新しい)</option>
+      <option value="../009-dense-flow/out/orbit-keys-yaw-flow/bundle/manifest.json">A. 101 キー・細かいメッシュ・目口は元の絵から消す (いちばん滑らか)</option>
+      <option value="out/bundle/manifest.json">B. 35 キー・粗いメッシュ・目口は元の絵から消す</option>
+      <option value="out/007-flow/bundle/manifest.json">C. 35 キー・細かいメッシュ・目口は元の絵から消す (B を細かく)</option>
+      <option value="out/010/bundle/manifest.json">D. 35 キー・粗いメッシュ・目口のない動画 (肌と背景の色、頬の線が変わる)</option>
+      <option value="out/010-flow/bundle/manifest.json">E. 35 キー・細かいメッシュ・目口のない動画 (D を細かく)</option>
+    </select>
+  </fieldset>
+  <fieldset>
+    <legend>表情 (数字キー 1〜5)</legend>
+    <div id="expressions"></div>
+  </fieldset>
   <fieldset>
     <legend>入力</legend>
     <label>入力源
@@ -66,6 +84,7 @@
     <label><span>おさげの揺れの強さ</span><input id="tailGain" type="range" min="0" max="4" step="0.1" value="2"></label>
     <label class="row"><input id="pitchApprox" type="checkbox" checked> 上下の向きを近似 (上下のキーが無いとき)</label>
     <label><span>線が片方のキーにしか無い所の混ぜ方の鋭さ (0 で無効。大きいほど灰色の汚れが減るが、線が急に出入りする)</span><input id="inkSharp" type="range" min="0" max="24" step="1" value="8"></label>
+    <label><span>線がキーどうしで合わない所 (密なメッシュを作るときに測った所) の混ぜ方の鋭さ (0 で無効。A+ のように測った束だけ)</span><input id="occSharp" type="range" min="0" max="48" step="1" value="24"></label>
     <label><span>余白 (傾けても頭の端が切れないように絵を縮める)</span><input id="margin" type="range" min="0" max="0.25" step="0.01" value="0.12"></label>
     <label><span>色の混ぜ方の鋭さ (1 で重みどおり。大きいほど近いキーの色が勝ち、線が二重に透けにくい)</span><input id="blendSharp" type="range" min="1" max="8" step="0.5" value="4"></label>
     <label class="row"><input id="warp" type="checkbox" checked> メッシュで変形して混ぜる (切ると単純な重ね合わせ)</label>
