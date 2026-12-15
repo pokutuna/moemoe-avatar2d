@@ -53,8 +53,8 @@
   button:hover { border-color: var(--accent); }
   pre { margin: 0; font-size: 12px; line-height: 1.35; }
 
-  .buttons { display: flex; gap: 4px; flex-wrap: wrap; }
-  .buttons button { flex: 1; white-space: nowrap; padding: 6px 2px; }
+  .buttons { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; }
+  .buttons button { white-space: nowrap; padding: 6px 2px; }
   .buttons button[aria-pressed="true"] { background: var(--accent); color: #fff; border-color: var(--accent); }
   .seg { display: flex; border: 1px solid var(--line); border-radius: 7px; overflow: hidden; }
   .seg button { flex: 1; border: 0; border-radius: 0; padding: 6px 4px; }
@@ -103,7 +103,7 @@
   </section>
 
   <section>
-    <h2>表情 <span class="hint">(数字キー 1〜5)</span></h2>
+    <h2>表情 <span class="hint">(数字キー 1〜6)</span></h2>
     <div id="expressions" class="buttons"></div>
   </section>
 

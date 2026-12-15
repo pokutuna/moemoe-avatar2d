@@ -429,6 +429,7 @@ function drawEye(ctx, e, blink, gx, gy, line, thick, alpha, ex, innerSign) {
       ctx.globalAlpha = pupilA * (it.w / acc);
       ctx.drawImage(it.img, x + ox, top, w, hh);
     }
+    if (ex.sparkle > 0.01) drawSparkle(ctx, x + ox + w / 2, top + hh / 2, w, h, hh / h, pupilA * ex.sparkle, ex.time ?? 0);
     ctx.restore();
     if (lid > 0.001) {
       // まぶたの線: 瞳より少し広い直線。傾けると端が枠の上に出るので、レンズの内側で切る。
@@ -482,6 +483,44 @@ function drawEye(ctx, e, blink, gx, gy, line, thick, alpha, ex, innerSign) {
     ctx.stroke();
   }
   ctx.globalAlpha = 1;
+}
+
+// ---- きらめき ----
+// 瞳の上寄りに白い 4 つ角の星、星と対角の右下に小さい丸を 2 つ。位置は瞳の幅 w・高さ h に対する割合で置き、
+// まばたきで瞳がつぶれる分 (sy) だけ縦に縮める。source-atop で描くので瞳の黒からはみ出さない。
+// 瞳の上端は眼鏡の枠の下に隠れることがあり、上下もすぼまるので、星は中心のすぐ上に置く。
+// 星だけ、約 1.6 秒の周期で大きさを ±12% 変えて瞬かせる
+
+function drawSparkle(ctx, cx, cy, w, h, sy, alpha, time) {
+  if (alpha < 0.001) return;
+  ctx.save();
+  ctx.globalCompositeOperation = "source-atop";
+  ctx.globalAlpha = Math.min(1, alpha);
+  ctx.fillStyle = "#fff";
+  ctx.translate(cx, cy);
+  ctx.scale(1, sy);
+  // 星: 4 つの先を、中心寄りの制御点を通る 2 次ベジエでつなぐ (辺が内側にくぼむ)
+  const R = Math.min(w, h) * 0.29 * (1 + 0.12 * Math.sin((time * 2 * Math.PI) / 1.6));
+  const x0 = -w * 0.07,
+    y0 = -h * 0.05;
+  const k = R * 0.12;
+  ctx.beginPath();
+  ctx.moveTo(x0, y0 - R);
+  ctx.quadraticCurveTo(x0 + k, y0 - k, x0 + R, y0);
+  ctx.quadraticCurveTo(x0 + k, y0 + k, x0, y0 + R);
+  ctx.quadraticCurveTo(x0 - k, y0 + k, x0 - R, y0);
+  ctx.quadraticCurveTo(x0 - k, y0 - k, x0, y0 - R);
+  ctx.fill();
+  // 丸: 大きいものと、その左下の小さいもの
+  for (const [dx, dy, r] of [
+    [0.21, 0.24, 0.1],
+    [0.05, 0.35, 0.055],
+  ]) {
+    ctx.beginPath();
+    ctx.arc(dx * w, dy * h, r * w, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.restore();
 }
 
 // ---- 口の形 ----

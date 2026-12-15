@@ -60,7 +60,7 @@ const sliderValue = (id) => Number($(id).value);
   $("jaw").closest("label").before(row);
 }
 
-// 表情のボタン (数字キー 1〜5 でも切り替える)
+// 表情のボタン (数字キー 1〜6 でも切り替える)
 {
   const box = $("expressions");
   const names = Object.keys(EXPRESSIONS);

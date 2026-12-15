@@ -15,6 +15,7 @@
  * @property {number} mouthCurve 閉じた口の反りに掛ける数 (1 で元の絵の笑った口、− で への字)
  * @property {number} anger      怒りマーク (0〜1)
  * @property {number} tear       涙 (0〜1)
+ * @property {number} sparkle    瞳の中のきらめき (0〜1)。上寄りに白い 4 つ角の星、下に小さい丸 2 つ
  */
 
 /** @type {Expression} */
@@ -28,6 +29,7 @@ export const NEUTRAL = {
   mouthCurve: 1,
   anger: 0,
   tear: 0,
+  sparkle: 0,
 };
 
 export const EXPRESSIONS = {
@@ -54,6 +56,7 @@ export const EXPRESSIONS = {
     mouthCurve: -0.8,
     tear: 1,
   },
+  kira: { label: "キラキラ", ...NEUTRAL, browLift: 0.08, mouthCurve: 1.2, sparkle: 1 },
 };
 
 /** 表情の切り替えを時間でなめらかにする。値は数なので線形に寄せればよい */
@@ -64,6 +67,7 @@ export class ExpressionState {
     this.target = { ...NEUTRAL };
     this.name = "neutral";
     this.speed = 8; // 1 秒あたり、残りの差のどれだけを詰めるか (約 0.3 秒で切り替わる)
+    this.time = 0; // きらめきの瞬きに使う経過秒
   }
 
   set(name) {
@@ -77,6 +81,8 @@ export class ExpressionState {
     const a = 1 - Math.exp(-this.speed * Math.max(0, dt));
     for (const k of Object.keys(NEUTRAL))
       this.value[k] += (this.target[k] - this.value[k]) * a;
+    this.time += Math.max(0, dt);
+    this.value.time = this.time;
     return this.value;
   }
 }

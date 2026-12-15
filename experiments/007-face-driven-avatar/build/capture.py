@@ -112,7 +112,7 @@ SETS = {
         ("yaw 22 pitch -5 鋭さ 3", dict(yaw=22, pitch=-5, _sharp=3)),
         ("yaw 22 pitch -5 鋭さ 6", dict(yaw=22, pitch=-5, _sharp=6)),
     ],
-    # 表情 (行: 向き、列: ふつう・笑顔・怒り・ジト目・悲しみ)
+    # 表情 (行: 向き、列: ふつう・笑顔・怒り・ジト目・悲しみ・キラキラ)
     "expr": [
         (f"{lab} {ex}", dict(**pose, _expr=ex))
         for lab, pose in (
@@ -124,10 +124,10 @@ SETS = {
             ("pitch -20", dict(pitch=-20)),
             ("yaw 20 roll 12 口", dict(yaw=20, roll=12, jaw=0.4)),
         )
-        for ex in ("neutral", "smile", "angry", "jito", "sad")
+        for ex in ("neutral", "smile", "angry", "jito", "sad", "kira")
     ],
 }
-COLS = {"expr": 5, "walk": 6}
+COLS = {"expr": 6, "walk": 6}
 
 
 def main():
