@@ -37,7 +37,8 @@
   <fieldset>
     <legend>束 (土台の作り方)</legend>
     <select id="bundle">
-      <option value="../009-dense-flow/out/orbit-keys-yaw-dist/bundle/manifest.json">A+. A の対応を線の位置で測り直し、線が合わない所は混ぜない (いちばん新しい)</option>
+      <option value="../009-dense-flow/out/orbit-keys-yaw-shared6/bundle/manifest.json">A++. A+ のメッシュを全キーで 1 つにし、向きの三角形の境でも形が続く (いちばん新しい)</option>
+      <option value="../009-dense-flow/out/orbit-keys-yaw-dist/bundle/manifest.json">A+. A の対応を線の位置で測り直し、線が合わない所は混ぜない</option>
       <option value="../009-dense-flow/out/orbit-keys-yaw-flow/bundle/manifest.json">A. 101 キー・細かいメッシュ・目口は元の絵から消す (いちばん滑らか)</option>
       <option value="out/bundle/manifest.json">B. 35 キー・粗いメッシュ・目口は元の絵から消す</option>
       <option value="out/007-flow/bundle/manifest.json">C. 35 キー・細かいメッシュ・目口は元の絵から消す (B を細かく)</option>
@@ -86,7 +87,7 @@
     <label><span>線が片方のキーにしか無い所の混ぜ方の鋭さ (0 で無効。大きいほど灰色の汚れが減るが、線が急に出入りする)</span><input id="inkSharp" type="range" min="0" max="24" step="1" value="8"></label>
     <label><span>線がキーどうしで合わない所 (密なメッシュを作るときに測った所) の混ぜ方の鋭さ (0 で無効。A+ のように測った束だけ)</span><input id="occSharp" type="range" min="0" max="48" step="1" value="24"></label>
     <label class="row"><input id="fade" type="checkbox" checked> 線が合わない所は、キーを時間で溶かして替える (切ると角度で一気に替える。カメラの揺れで線がちらつく)</label>
-    <label class="row"><input id="simplexHold" type="checkbox" checked> 向きの三角形 (単体) を遊びを持たせて選び、替わったら時間で溶かす (切ると、正面の高さで揺れたときに上下のメッシュが入れ替わり、線がちらつく)</label>
+    <label class="row"><input id="simplexHold" type="checkbox"> 向きの三角形 (単体) を遊びを持たせて選び、替わったら時間で溶かす (束を開くと、三角形ごとにメッシュが違う束では入り、全キーで 1 つのメッシュの束 (A++) では切れる。前者では、切ると正面の高さで揺れたときに線がちらつく。後者では不要で、入れると動かしたときに形が遅れて跳ねる)</label>
     <label><span>三角形を替えるまでの遊び (度) <output id="simplexHoldDegV"></output></span><input id="simplexHoldDeg" type="range" min="0" max="2" step="0.1" value="0.6"></label>
     <label><span>溶かす時間 (秒) <output id="fadeTimeV"></output></span><input id="fadeTime" type="range" min="0" max="0.5" step="0.01" value="0.15"></label>
     <label><span>替えるまでの遊び <output id="fadeHoldV"></output> (重みの差。大きいほど揺れで行き来しないが、替わるのが遅れる)</span><input id="fadeHold" type="range" min="0" max="0.4" step="0.01" value="0.15"></label>

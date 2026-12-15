@@ -285,7 +285,7 @@ function frame(now) {
 async function main() {
   // 束の切り替え。ページを開き直す (表情・入力の設定は既定に戻る)
   const sel = $("bundle");
-  const cur = new URLSearchParams(location.search).get("bundle") ?? "../009-dense-flow/out/orbit-keys-yaw-dist/bundle/manifest.json";
+  const cur = new URLSearchParams(location.search).get("bundle") ?? "../009-dense-flow/out/orbit-keys-yaw-shared6/bundle/manifest.json";
   if (![...sel.options].some((o) => o.value === cur)) sel.add(new Option(cur, cur));
   sel.value = cur;
   sel.addEventListener("change", () => {
@@ -302,6 +302,10 @@ async function main() {
     return;
   }
   const B = app.bundle;
+  // 全キーで 1 つのメッシュを共有する束 (009 の shared.py) は、単体の境でも形が続くので単体の遊びを使わない
+  // (遊びは動かしたときに形を遅らせて跳ばせる)。単体ごとに別のメッシュを持つ束では、遊びが無いと
+  // 正面の高さで揺れたときに上下のメッシュが入れ替わり続けて線がちらつくので使う
+  $("simplexHold").checked = !B.shared_mesh;
   parts.width = parts.height = B.size;
   const cv = $("view");
   cv.width = cv.height = B.size;

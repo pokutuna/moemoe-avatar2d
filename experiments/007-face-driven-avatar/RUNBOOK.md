@@ -433,8 +433,9 @@ AVATAR_OUT=out/<name> uv run experiments/007-face-driven-avatar/build/flicker.py
   --url http://localhost:8123/experiments/007-face-driven-avatar/
 ```
 
-出力の最後の行 `hold pops/s P (simplex switches S), sweep spike max R` を記録し、次を確かめる。
-目安は今の束 (`experiments/009-dense-flow/out/orbit-keys-yaw-dist`) で測った値 (P 1.44、S 0。直す前の描き方では P 7.35、S 482)。
+出力の最後の行 `hold pops/s P (simplex switches S), sweep spike max R, move rough M spike max V` を記録し、次を確かめる。
+この手順の束は単体ごとに別のメッシュを持つので、ビューアは単体の遊び (`simplexHold`) を入れて描く。
+目安は同じ作りの束 (`experiments/009-dense-flow/out/orbit-keys-yaw-dist`) で測った値 (P 0.05、S 0、M 0.546。遊びも溶かしも無い描き方では P 9.72、S 435)。
 
 - S が 0
 - P が 3 未満

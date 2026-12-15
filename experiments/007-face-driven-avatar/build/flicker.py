@@ -21,8 +21,13 @@
   前後 SPIKE_WIN コマ (そのコマを除く) の中央値で割り、その最大を「跳び」とする。キーの中間で色が一気に替わると、
   そのコマだけ大きく変わる。線が速く動く所 (キーの間が狭い所のあごなど) は前後のコマも大きいので跳びにならない
   (全体の中央値で割ると、こちらを拾った)
-出力: out/flicker[-TAG].json (数) と out/flicker[-TAG].jpg (一番ちらついたコマの前後と、一番跳んだコマの前後)
-最後の行: hold pops/s P (simplex switches S), sweep spike max R
+- 動かす (move): カメラで顔を動かしたときの滑らかさ。yaw 12 ± 14 度を MOVE_YAW_S 秒、pitch ±3 度を MOVE_PITCH_S 秒の周期で
+  MOVE コマ動かし、30Hz のカメラのように 2 コマごとに σ NOISE 度の揺れを足して、フィルタを通す。1 コマで BLIP 以上
+  変わった画素の数と、前後 SPIKE_WIN コマの中央値の差の平均を、変わった画素の数の平均で割った値を「粗さ」、
+  中央値 (50 未満は 50) で割った値の最大を「跳び」とする。単体の遊びのように形を遅らせてから一気に追いつかせると、
+  どちらも大きくなる
+出力: out/flicker[-TAG].json (数) と out/flicker[-TAG].jpg (一番ちらついたコマ、一番跳んだコマ、動かして一番跳んだコマの前後)
+最後の行: hold pops/s P (simplex switches S), sweep spike max R, move rough M spike max V
 """
 
 import argparse
@@ -48,19 +53,33 @@ RATIO = 3.0  # 向きが動いた分で変わる画素の数の何倍を超え�
 REF_PITCH = 2.0  # 度。向きが動いた分の画素の数を測る所 (pitch 0 の境をまたがない)
 JUMP = 64
 SPIKE_WIN = 4  # コマ
+MOVE = 300  # コマ (5 秒)
+MOVE_YAW_S = 5.0  # 秒
+MOVE_PITCH_S = 2.7  # 秒
 
-# requestAnimationFrame に渡す時刻を、実の 1 コマごとに 1/60 秒進む仮想の時刻にする
+# requestAnimationFrame を仮想の時計で回す。読み込みの間は実の 1 コマごとに 1/60 秒進めて呼ぶ。
+# SETUP の後 (window.__manual) は、GRAB が頼んだ 1 コマ分だけ進めて呼ぶ。実の時計で進めると、Python との往復の
+# 遅さで 1 回の GRAB の間に何コマ回るかが変わり、時間で溶かす重みやフィルタの値が測るたびに変わる
 CLOCK = """(() => {
   const raf = window.requestAnimationFrame.bind(window);
-  let real = null, v = 0;
-  window.requestAnimationFrame = cb => raf(t => {
-    if (t !== real) { real = t; v += 1000 / 60; }
-    cb(v);
-  });
+  let v = 0, q = [];
+  window.__manual = false; window.__advance = 0;
+  window.requestAnimationFrame = cb => { q.push(cb); return q.length; };
+  const tick = () => {
+    if (!window.__manual || window.__advance > 0) {
+      if (window.__manual) window.__advance--;
+      v += 1000 / 60;
+      const cur = q; q = [];
+      for (const cb of cur) cb(v);
+    }
+    raf(tick);
+  };
+  raf(tick);
 })();"""
 
 GRAB = """async ([yaw, pitch]) => {
   window.__pose = [yaw, pitch];
+  window.__advance++;
   await new Promise(r => requestAnimationFrame(r));
   return [document.getElementById('view').toDataURL('image/png'), app.loc ? app.bundle.simplices.indexOf(app.loc.simplex) : null,
           [app.params.yaw, app.params.pitch]];
@@ -77,6 +96,7 @@ SETUP = """ctl => {
     return f;
   } };
   document.getElementById('ponytail').checked = false;
+  window.__manual = true;
   for (const [k, v] of Object.entries(ctl)) {
     const e = document.getElementById(k);
     if (e.type === 'checkbox') e.checked = v !== '0'; else e.value = v;
@@ -119,8 +139,8 @@ def main():
     ap.add_argument("--tag", default="")
     ap.add_argument(
         "--only",
-        choices=["hold", "sweep"],
-        help="片方だけ測る (掃くだけなら数分で終わる)",
+        choices=["hold", "sweep", "move"],
+        help="1 つだけ測る (掃く・動かすだけなら数分で終わる)",
     )
     ap.add_argument("--seed", type=int, default=0)
     a = ap.parse_args()
@@ -167,9 +187,9 @@ def main():
         # 止めて揺らす (フィルタあり)
         pg.evaluate("app.mapper.opts.smoothing = true")
         mids = [(p + q) / 2 for p, q in zip(keys, keys[1:]) if -40 <= (p + q) / 2 <= 40]
-        if a.only == "sweep":
+        if a.only in ("sweep", "move"):
             mids = []
-        holds, worst, hold, sweep = [], None, None, None
+        holds, worst, hold, sweep, move = [], None, None, None, None
         for m in mids:
             noise = rng.normal(0, NOISE, (HOLD, 2))
             _, _, _, rper, rmoved = noisy(m, REF_PITCH, noise)
@@ -212,7 +232,7 @@ def main():
             tiles += crop_pair(fr, j, mask, f"揺らす yaw {m:.1f}", font)
 
         # 掃く (フィルタなし)
-        if a.only != "hold":
+        if a.only in (None, "sweep"):
             pg.evaluate("app.mapper.opts.smoothing = false")
             ys = np.arange(-40, 40 + 1e-6, SPEED / 60)
             for _ in range(10):  # 溶かしの途中から始めない
@@ -252,6 +272,54 @@ def main():
             tiles += crop_pair(
                 fr, i, d[i] >= JUMP, f"掃く 跳び yaw {ys[i]:g}→{ys[i + 1]:g}", font
             )
+
+        # 動かす (フィルタあり)
+        if a.only in (None, "move"):
+            pg.evaluate("app.mapper.opts.smoothing = true")
+            mrng = np.random.default_rng(a.seed + 1)
+            noise = mrng.normal(0, NOISE, (MOVE // 2 + 1, 2))
+            t = np.arange(MOVE) / 60
+            path = [
+                (
+                    12 + 14 * np.sin(2 * np.pi * ti / MOVE_YAW_S) + noise[i // 2][0],
+                    3 * np.sin(2 * np.pi * ti / MOVE_PITCH_S) + noise[i // 2][1],
+                )
+                for i, ti in enumerate(t)
+            ]
+            for _ in range(20):
+                grab(*path[0])
+            fr, _, used = frames(path)
+            d = np.abs(np.diff(fr, axis=0))
+            per = (d >= BLIP).reshape(len(d), -1).sum(1).astype(float)
+            near = np.array(
+                [
+                    np.median(
+                        np.r_[per[max(i - SPIKE_WIN, 0) : i], per[i + 1 : i + 1 + SPIKE_WIN]]
+                    )
+                    for i in range(len(per))
+                ]
+            )
+            spike = per / np.maximum(near, 50)
+            top = np.argsort(spike)[::-1][:5]
+            move = {
+                "frames": MOVE,
+                "noise_deg": NOISE,
+                "rough": round(float(np.abs(per - near).mean() / per.mean()), 3),
+                "spike_max": round(float(spike.max()), 2),
+                "spikes_over2": int((spike > 2).sum()),
+                "top_spike": [
+                    {
+                        "frame": int(i),
+                        "yaw": round(float(used[i][0]), 2),
+                        "pitch": round(float(used[i][1]), 2),
+                        "px": int(per[i]),
+                        "spike": round(float(spike[i]), 2),
+                    }
+                    for i in top
+                ],
+            }
+            i = int(top[0])
+            tiles += crop_pair(fr, i, d[i] >= BLIP, f"動かす 跳び コマ {i}", font)
         b.close()
 
     sfx = f"-{a.tag}" if a.tag else ""
@@ -259,7 +327,7 @@ def main():
     for k, t in enumerate(tiles):
         sheet.paste(t, (384 * k, 0))
     sheet.save(OUT / f"flicker{sfx}.jpg", quality=90)
-    res = {"ctl": ctl, "hold": hold, "sweep": sweep}
+    res = {"ctl": ctl, "hold": hold, "sweep": sweep, "move": move}
     (OUT / f"flicker{sfx}.json").write_text(
         json.dumps(res, ensure_ascii=False, indent=1)
     )
@@ -270,6 +338,8 @@ def main():
         )
     if sweep:
         msg.append(f"sweep spike max {sweep['spike_max']}")
+    if move:
+        msg.append(f"move rough {move['rough']} spike max {move['spike_max']}")
     print(", ".join(msg), "->", OUT / f"flicker{sfx}.json")
 
 

@@ -40,14 +40,105 @@ def find_brow(img: np.ndarray, eye: dict) -> np.ndarray | None:
     """
     dark = dark_mask(img)
     for it in range(5):
-        m = dark if it == 0 else cv2.erode(dark, np.ones((3, 3), np.uint8), iterations=it)
+        m = (
+            dark
+            if it == 0
+            else cv2.erode(dark, np.ones((3, 3), np.uint8), iterations=it)
+        )
         found = _find_in(m, eye, slack=2 * it)
         if found is not None:
             if it:
-                grown = cv2.dilate(found.astype(np.uint8), np.ones((3, 3), np.uint8), iterations=it + 1)
+                grown = cv2.dilate(
+                    found.astype(np.uint8), np.ones((3, 3), np.uint8), iterations=it + 1
+                )
                 found = (grown > 0) & (dark > 0)
             return found
-    return None
+    return _find_branch(dark, eye)
+
+
+def _window(eye: dict) -> tuple[int, int, int, int]:
+    x, y, w, h = eye["rect"]
+    return int(x - 0.6 * w), int(x + w + 0.6 * w), int(y - 1.1 * h), int(y + 0.05 * h)
+
+
+def _find_branch(dark: np.ndarray, eye: dict) -> np.ndarray | None:
+    """眉の端が前髪の線に太く重なり (Y の字)、削っても離れないとき。
+
+    暗い所を細線化し、窓の中にある端点から分かれ目 (枝が 3 本以上の点) までたどった枝を眉の芯とする。
+    眉の画素は、その芯の方が他の芯 (前髪の線) より近い暗い画素。窓の外へ抜ける長い線は端点を持たないので選ばれない
+    """
+    x, y, w, h = eye["rect"]
+    wx0, wx1, wy0, wy1 = _window(eye)
+    H, W = dark.shape
+    pad = int(0.5 * w)
+    cx0, cx1, cy0, cy1 = (
+        max(wx0 - pad, 0),
+        min(wx1 + pad, W),
+        max(wy0 - pad, 0),
+        min(wy1 + pad, H),
+    )
+    crop = dark[cy0:cy1, cx0:cx1] > 0
+    sk = skeletonize(crop)
+    nb = (
+        cv2.filter2D(
+            sk.astype(np.uint8),
+            -1,
+            np.ones((3, 3), np.float32),
+            borderType=cv2.BORDER_CONSTANT,
+        )
+        - 1
+    )
+    nb = np.where(sk, nb, 0)
+    best, best_len = None, 0
+    for ey, ex in zip(*np.nonzero(sk & (nb == 1))):
+        gx, gy = ex + cx0, ey + cy0
+        if not (wx0 <= gx <= wx1 and wy0 <= gy <= wy1):
+            continue
+        path, seen, cur = [(ey, ex)], {(ey, ex)}, (ey, ex)
+        while len(path) < 4 * w:
+            nxt = [
+                (cur[0] + dy, cur[1] + dx)
+                for dy in (-1, 0, 1)
+                for dx in (-1, 0, 1)
+                if (dy or dx)
+                and 0 <= cur[0] + dy < sk.shape[0]
+                and 0 <= cur[1] + dx < sk.shape[1]
+                and sk[cur[0] + dy, cur[1] + dx]
+                and (cur[0] + dy, cur[1] + dx) not in seen
+            ]
+            if len(nxt) != 1 or nb[nxt[0]] >= 3:
+                break
+            cur = nxt[0]
+            seen.add(cur)
+            path.append(cur)
+        ys, xs = np.array(path).T
+        bw, bh = np.ptp(xs) + 1, np.ptp(ys) + 1
+        # 眉らしい枝: 窓に収まり、横に長く、目の幅の 4 割以上
+        if (
+            xs.min() + cx0 < wx0 - 6
+            or xs.max() + cx0 > wx1 + 6
+            or ys.max() + cy0 > wy1 + 4
+        ):
+            continue
+        if bw < 0.4 * w or bw < 1.2 * bh:
+            continue
+        if len(path) > best_len:
+            best, best_len = path, len(path)
+    if best is None:
+        return None
+    branch = np.zeros_like(sk)
+    branch[tuple(np.array(best).T)] = True
+    other = sk & ~branch
+    d_b = cv2.distanceTransform((~branch).astype(np.uint8), cv2.DIST_L2, 5)
+    d_o = cv2.distanceTransform((~other).astype(np.uint8), cv2.DIST_L2, 5)
+    half = float(
+        cv2.distanceTransform(crop.astype(np.uint8), cv2.DIST_L2, 5)[branch].max()
+    )
+    # 前髪の線の芯から線の半分の太さ + 1 px 以内は線のものとして残す (分かれ目で線が欠けないように)
+    m = crop & (d_b < d_o) & (d_b <= 2 * half + 1) & (d_o > half + 1)
+    out = np.zeros(dark.shape, bool)
+    out[cy0:cy1, cx0:cx1] = m
+    return out
 
 
 def _find_in(dark: np.ndarray, eye: dict, slack: int) -> np.ndarray | None:
@@ -96,13 +187,19 @@ def erase_brow(img: np.ndarray, brow: np.ndarray) -> np.ndarray:
 
     接する線の暗い画素も一緒に埋めてから戻す。線を残したまま inpaint すると、線の黒が埋めた所へにじむ。
     """
-    b = cv2.dilate(brow.astype(np.uint8), np.ones((7, 7), np.uint8)).astype(bool)
     dark = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY) < 150
+    # 眉の縁のにじみまで含めて埋める。ただし眉から 2 px より離れた暗い画素 (眉が重なる前髪の線) は含めない
+    rim = cv2.dilate(brow.astype(np.uint8), np.ones((5, 5), np.uint8)).astype(bool)
+    b = cv2.dilate(brow.astype(np.uint8), np.ones((7, 7), np.uint8)).astype(bool) & ~(dark & ~rim)
     near = cv2.dilate(b.astype(np.uint8), np.ones((31, 31), np.uint8)).astype(bool)
     lines = dark & near & ~b
-    mask = (b | cv2.dilate(lines.astype(np.uint8), np.ones((3, 3), np.uint8)).astype(bool)).astype(np.uint8)
+    mask = (
+        b | cv2.dilate(lines.astype(np.uint8), np.ones((3, 3), np.uint8)).astype(bool)
+    ).astype(np.uint8)
     out = cv2.inpaint(img, mask * 255, 5, cv2.INPAINT_TELEA)
-    rest = cv2.dilate(lines.astype(np.uint8), np.ones((3, 3), np.uint8)).astype(bool) & ~b
+    rest = (
+        cv2.dilate(lines.astype(np.uint8), np.ones((3, 3), np.uint8)).astype(bool) & ~b
+    )
     out[rest] = img[rest]
     return out
 
@@ -120,7 +217,11 @@ def main() -> None:
         img = read(bdir / src)
         kdir = (bdir / src).parent
         centers = [e["center"] if e else None for e in k["eyes"]]
-        mouth_x = (k["mouth"]["left"][0] + k["mouth"]["right"][0]) / 2 if k.get("mouth") else img.shape[1] / 2
+        mouth_x = (
+            (k["mouth"]["left"][0] + k["mouth"]["right"][0]) / 2
+            if k.get("mouth")
+            else img.shape[1] / 2
+        )
         brows, union = [], np.zeros(img.shape[:2], bool)
         for i, e in enumerate(k["eyes"]):
             m = find_brow(img, e) if e else None
@@ -129,7 +230,9 @@ def main() -> None:
                 continue
             union |= m
             other = centers[1 - i]
-            inner = np.sign((other[0] if other else mouth_x) - e["center"][0]) or (1 if i == 0 else -1)
+            inner = np.sign((other[0] if other else mouth_x) - e["center"][0]) or (
+                1 if i == 0 else -1
+            )
             brows.append(measure(m, inner))
         k["brows"] = brows
         if not union.any():
@@ -141,7 +244,9 @@ def main() -> None:
             for i, e in enumerate(k["eyes"]):
                 if brows[i]:
                     nob = erase_brow(nob, find_brow(img, e))
-            cv2.imwrite(str(kdir / "base-nobrow.jpg"), nob, [cv2.IMWRITE_JPEG_QUALITY, 92])
+            cv2.imwrite(
+                str(kdir / "base-nobrow.jpg"), nob, [cv2.IMWRITE_JPEG_QUALITY, 92]
+            )
             k["base_brow"] = src
             k["base"] = f"{kdir.name}/base-nobrow.jpg"
         if args.sheet:
@@ -149,10 +254,22 @@ def main() -> None:
             vis[union] = (0, 0, 255)
             for br in brows:
                 if br:
-                    for key, col in (("a", (0, 200, 0)), ("b", (255, 0, 0)), ("mid", (0, 200, 255))):
+                    for key, col in (
+                        ("a", (0, 200, 0)),
+                        ("b", (255, 0, 0)),
+                        ("mid", (0, 200, 255)),
+                    ):
                         cv2.circle(vis, tuple(int(v) for v in br[key]), 5, col, -1)
             pair = np.hstack([vis[180:480, 100:668], nob[180:480, 100:668]])
-            cv2.putText(pair, f"{k['id']} {k['pose']}", (6, 22), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 0, 0), 2)
+            cv2.putText(
+                pair,
+                f"{k['id']} {k['pose']}",
+                (6, 22),
+                cv2.FONT_HERSHEY_SIMPLEX,
+                0.6,
+                (0, 0, 0),
+                2,
+            )
             tiles.append(cv2.resize(pair, None, fx=0.5, fy=0.5))
     save_json(bdir / "manifest.json", man, indent=None)
     found = sum(1 for k in man["keys"] for b in k["brows"] if b)
@@ -166,7 +283,11 @@ def main() -> None:
         while len(tiles) % cols:
             tiles.append(np.full_like(tiles[0], 255))
         rows = [np.hstack(tiles[i : i + cols]) for i in range(0, len(tiles), cols)]
-        cv2.imwrite(str(OUT / "sheet-brows.jpg"), np.vstack(rows), [cv2.IMWRITE_JPEG_QUALITY, 80])
+        cv2.imwrite(
+            str(OUT / "sheet-brows.jpg"),
+            np.vstack(rows),
+            [cv2.IMWRITE_JPEG_QUALITY, 80],
+        )
 
 
 if __name__ == "__main__":

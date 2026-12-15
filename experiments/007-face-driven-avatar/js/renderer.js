@@ -12,12 +12,12 @@
 // キーの下地と眼鏡はキーごとに一度だけ GPU に送る。毎フレーム送るのは 2 のキャンバスだけ
 
 const VS_MESH = `#version 300 es
-in vec2 a0; in vec2 a1; in vec2 a2; in float aOcc;
+in vec2 a0; in vec2 a1; in vec2 a2; in vec3 aOcc;
 uniform vec3 w; uniform float size;
 out vec2 p0; out vec2 p1; out vec2 p2; out float occ;
 void main() {
   vec2 p = w.x * a0 + w.y * a1 + w.z * a2;
-  p0 = a0; p1 = a1; p2 = a2; occ = aOcc;
+  p0 = a0; p1 = a1; p2 = a2; occ = dot(w, aOcc); // キーごとの occ を形の重みで混ぜる (単体の境で連続)
   gl_Position = vec4(p.x / size * 2.0 - 1.0, 1.0 - p.y / size * 2.0, 0.0, 1.0);
 }`;
 // キーの絵は r_k (x, y, w, h) の範囲に置かれた画像。範囲の外は透明。色は透明度を掛けて混ぜる。
@@ -245,10 +245,10 @@ export class Renderer {
         gl.bindBuffer(gl.ARRAY_BUFFER, b);
         gl.bufferData(gl.ARRAY_BUFFER, simplex.occ, gl.STATIC_DRAW);
         gl.enableVertexAttribArray(occLoc);
-        gl.vertexAttribPointer(occLoc, 1, gl.FLOAT, false, 0, 0);
+        gl.vertexAttribPointer(occLoc, 3, gl.FLOAT, false, 0, 0);
       } else {
         gl.disableVertexAttribArray(occLoc);
-        gl.vertexAttrib1f(occLoc, 0);
+        gl.vertexAttrib3f(occLoc, 0, 0, 0);
       }
     }
     const ib = gl.createBuffer();

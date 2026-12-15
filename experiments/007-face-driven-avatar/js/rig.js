@@ -91,10 +91,17 @@ export async function loadBundle(url) {
         Float32Array.from(pts.subarray(k * n2, (k + 1) * n2), (v) => v / 8),
       );
       s.tris = new Uint16Array(buf.slice(pts.byteLength), 0, s.mesh.nt);
-      // occ (あれば): 点ごとの「キーどうしで線が合わない」度合い。三角形の後ろ、4 バイト境界から uint8 で点の数だけ
+      // occ (あれば): 点ごとの「キーどうしで線が合わない」度合い。三角形の後ろ、4 バイト境界から uint8。
+      // occ = true は点の数だけ (単体で 1 つ)、occ = "key" (009 の shared.py) はキー数 × 点数 (キーごと)。
+      // どちらも点ごとに 3 つ並べ (キー 0, 1, 2)、シェーダが重みで混ぜる。単体で 1 つのものは 3 つに同じ値を入れる
       if (s.mesh.occ) {
         const off = pts.byteLength + Math.ceil((s.mesh.nt * 2) / 4) * 4;
-        s.occ = Float32Array.from(new Uint8Array(buf, off, s.mesh.n), (v) => v / 255);
+        const n = s.mesh.n,
+          K = s.mesh.occ === "key" ? s.keys.length : 1;
+        const raw = new Uint8Array(buf, off, K * n);
+        s.occ = new Float32Array(n * 3);
+        for (let i = 0; i < n; i++)
+          for (let k = 0; k < 3; k++) s.occ[i * 3 + k] = raw[Math.min(k, K - 1) * n + i] / 255;
       }
     }),
   );
