@@ -35,11 +35,6 @@ for (const [id, label, min, max, step, val] of SLIDERS) {
   const l = document.createElement("label");
   l.innerHTML = `<span>${label} <output id="${id}V"></output></span><input id="${id}" type="range" min="${min}" max="${max}" step="${step}" value="${val}">`;
   sliderBox.append(l);
-  const inp = l.querySelector("input");
-  const show = () => ($(`${id}V`).textContent = inp.value);
-  inp.addEventListener("input", show);
-  inp.addEventListener("dblclick", () => ((inp.value = val), show()));
-  show();
 }
 const sliderValue = (id) => Number($(id).value);
 
@@ -71,6 +66,7 @@ const sliderValue = (id) => Number($(id).value);
   const names = Object.keys(EXPRESSIONS);
   const select = (name) => {
     app.expr.set(name);
+    remember("expression", name);
     for (const b of box.querySelectorAll("button"))
       b.setAttribute("aria-pressed", String(b.dataset.name === name));
   };
@@ -86,7 +82,75 @@ const sliderValue = (id) => Number($(id).value);
     const n = Number(e.key);
     if (n >= 1 && n <= names.length) select(names[n - 1]);
   });
-  queueMicrotask(() => select("neutral"));
+  queueMicrotask(() => select(names.includes(saved.expression) ? saved.expression : "neutral"));
+}
+
+// ---- 設定を覚える ----
+// 束を替えるとページを開き直すので、変えた設定はこのタブの間だけ sessionStorage に残す。
+// 単体の遊び (simplexHold) は束ごとに決めるので残さない
+const STORE = "007-viewer";
+const saved = JSON.parse(sessionStorage.getItem(STORE) ?? "{}");
+function remember(key, value) {
+  saved[key] = value;
+  sessionStorage.setItem(STORE, JSON.stringify(saved));
+}
+const SKIP = new Set(["simplexHold", "bundle"]);
+const controls = [...document.querySelectorAll("aside input[id], aside select[id]")].filter(
+  (e) => !SKIP.has(e.id),
+);
+for (const e of controls) {
+  const v = saved[`#${e.id}`];
+  if (v !== undefined) e.type === "checkbox" ? (e.checked = v) : (e.value = v);
+  e.addEventListener("change", () => remember(`#${e.id}`, e.type === "checkbox" ? e.checked : e.value));
+  e.addEventListener("input", () => remember(`#${e.id}`, e.type === "checkbox" ? e.checked : e.value));
+}
+for (const d of document.querySelectorAll("aside details[id]")) {
+  if (saved[`open:${d.id}`] !== undefined) d.open = saved[`open:${d.id}`];
+  d.addEventListener("toggle", () => remember(`open:${d.id}`, d.open));
+}
+$("reset").addEventListener("click", () => {
+  sessionStorage.removeItem(STORE);
+  location.reload();
+});
+
+// スライダーの値を横に出す。ダブルクリックで既定の値に戻す
+for (const inp of document.querySelectorAll("aside input[type=range]")) {
+  const show = () => {
+    const o = $(`${inp.id}V`);
+    if (o) o.textContent = inp.value;
+  };
+  inp.addEventListener("input", show);
+  inp.addEventListener("dblclick", () => {
+    inp.value = inp.defaultValue;
+    inp.dispatchEvent(new Event("input"));
+  });
+  show();
+}
+
+// 入力源のボタンと、入力源ごとの設定の出し分け
+function syncSourceUI() {
+  const v = $("source").value;
+  for (const b of $("sourceSeg").querySelectorAll("button"))
+    b.setAttribute("aria-pressed", String(b.dataset.value === v));
+  for (const box of document.querySelectorAll("[data-source]")) box.hidden = box.dataset.source !== v;
+  updateVideo();
+}
+for (const b of $("sourceSeg").querySelectorAll("button"))
+  b.addEventListener("click", () => {
+    if ($("source").value === b.dataset.value) return;
+    $("source").value = b.dataset.value;
+    $("source").dispatchEvent(new Event("change"));
+  });
+// カメラの映像はカメラを使っていて「映像を出す」が入っているときだけ見せる
+function updateVideo() {
+  const on = $("source").value === "camera" && !!app.sources.camera && $("showVideo").checked;
+  $("video").classList.toggle("off", !on);
+}
+$("showVideo").addEventListener("change", updateVideo);
+
+// 束の説明
+function showBundleDesc() {
+  $("bundleDesc").textContent = $("bundle").selectedOptions[0]?.dataset.desc ?? "";
 }
 
 // ---- 状態 ----
@@ -122,11 +186,12 @@ async function setSource(name) {
     try {
       await cam.start();
       app.sources.camera = cam;
-      $("video").hidden = false;
       $("status").textContent = "正面を向いて「いまを正面にする」を押す";
     } catch (e) {
       $("status").textContent = `カメラを使えない: ${e.message}`;
       $("source").value = app.source?.name ?? "emulator";
+      remember("#source", $("source").value);
+      syncSourceUI();
       return;
     }
   }
@@ -134,6 +199,7 @@ async function setSource(name) {
   // スライダーは手で動かすとき以外はなめらかにする
   app.mapper.opts.smoothing = name !== "slider";
   app.mapper.opts.mirror = $("mirror").checked && name === "camera";
+  syncSourceUI();
 }
 
 // 瞳と口を描く透明なキャンバス (画面の座標)
@@ -270,6 +336,8 @@ function frame(now) {
 
   // 表示
   if (Math.floor(now / 100) !== Math.floor((now - dt * 1000) / 100)) {
+    $("fps").textContent = `${app.fps.toFixed(0)} fps`;
+    if (!$("paramsBox").open) return;
     const keys = loc.simplex.keys
       .map((k, i) => `${B.keys[k].pose[0]}°×${loc.weights[i].toFixed(2)}`)
       .join(" + ");
@@ -277,8 +345,7 @@ function frame(now) {
       Object.entries(p)
         .map(([k, v]) => `${k.padEnd(10)} ${v.toFixed(2).padStart(7)}`)
         .join("\n") +
-      `\n\nキー       ${keys}\nおさげ     ${tail ? (tail.th1 / DEG).toFixed(1) + "° / " + (tail.th2 / DEG).toFixed(1) + "°" : "-"}` +
-      `\nfps        ${app.fps.toFixed(0)}`;
+      `\n\nキー       ${keys}\nおさげ     ${tail ? (tail.th1 / DEG).toFixed(1) + "° / " + (tail.th2 / DEG).toFixed(1) + "°" : "-"}`;
   }
 }
 
@@ -288,6 +355,7 @@ async function main() {
   const cur = new URLSearchParams(location.search).get("bundle") ?? "../009-dense-flow/out/orbit-keys-yaw-shared6/bundle/manifest.json";
   if (![...sel.options].some((o) => o.value === cur)) sel.add(new Option(cur, cur));
   sel.value = cur;
+  showBundleDesc();
   sel.addEventListener("change", () => {
     const q = new URLSearchParams(location.search);
     q.set("bundle", sel.value);
@@ -315,7 +383,7 @@ async function main() {
   $("yaw").max = B.range.yaw[1];
   $("info").textContent =
     `キー ${B.keys.length} 枚 (yaw ${B.range.yaw.join("〜")}°${B.hasPitch ? `, pitch ${B.range.pitch.join("〜")}°` : ""})`;
-  if (B.hasPitch) $("pitchApprox").closest("label").hidden = true;
+  if (B.hasPitch) $("pitchApproxRow").hidden = $("pitchApproxHint").hidden = true;
 
   // 口の感度・追う速さ
   const mouthOpts = () => {
@@ -324,8 +392,6 @@ async function main() {
     o.mouthFloor = Number($("mouthFloor").value);
     o.shapeGain = Number($("shapeGain").value);
     app.mapper.setMouthSpeed(Number($("mouthSpeed").value));
-    for (const id of ["mouthGain", "mouthFloor", "mouthSpeed", "shapeGain"])
-      $(`${id}V`).textContent = $(id).value;
   };
   for (const id of ["mouthGain", "mouthFloor", "mouthSpeed", "shapeGain"])
     $(id).addEventListener("input", mouthOpts);
@@ -335,7 +401,6 @@ async function main() {
     app.fade.opts.hold = Number($("fadeHold").value);
     app.hold.opts.fadeTime = Number($("fadeTime").value);
     app.hold.opts.holdDeg = Number($("simplexHoldDeg").value);
-    for (const id of ["fadeTime", "fadeHold", "simplexHoldDeg"]) $(`${id}V`).textContent = $(id).value;
   };
   for (const id of ["fadeTime", "fadeHold", "simplexHoldDeg"]) $(id).addEventListener("input", fadeOpts);
   fadeOpts();
@@ -370,6 +435,9 @@ async function main() {
       app.mic = null;
     }
   });
+  app.sources.emulator.talk = $("talk").checked;
+  app.sources.emulator.amount = Number($("amount").value);
+  if ($("mic").checked) $("mic").dispatchEvent(new Event("change"));
   await setSource($("source").value);
   requestAnimationFrame(frame);
 }

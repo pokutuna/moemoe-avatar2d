@@ -31,6 +31,10 @@ from skimage.morphology import skeletonize
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from common import OUT, dark_mask, load_json, read, save_json  # noqa: E402
 
+# 目のうち、眉が見つかった割合がこれより低ければ、眉が見えない絵とみなす。
+# 眉が描いてある絵 (yokko) では 98% の目で見つかり、前髪に隠れる絵 (クジラ) では 19%
+MIN_RATE = 0.5
+
 
 def find_brow(img: np.ndarray, eye: dict) -> np.ndarray | None:
     """目の上の窓で、窓の外へ出ない暗いかたまりのうち一番大きいもの。
@@ -204,12 +208,39 @@ def erase_brow(img: np.ndarray, brow: np.ndarray) -> np.ndarray:
     return out
 
 
+def brow_rate(bdir: Path, man: dict) -> tuple[float, int]:
+    """目が見つかったうち、その上に眉が見つかった割合と、目の数"""
+    n = hit = 0
+    for k in man["keys"]:
+        src = k.get("face") or k["base"]
+        img = read(bdir / src)
+        for e in k["eyes"]:
+            if e:
+                n += 1
+                hit += find_brow(img, e) is not None
+    return hit / max(n, 1), n
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--sheet", action="store_true", help="確認用の一覧を出す")
     args = ap.parse_args()
     bdir = OUT / "bundle"
     man = load_json(bdir / "manifest.json")
+    for k in man["keys"]:  # やり直すときは眉を消す前の土台から
+        if k.get("base_brow"):
+            k["base"] = k.pop("base_brow")
+    rate, slots = brow_rate(bdir, man)
+    if rate < MIN_RATE:
+        # 眉が前髪に隠れる絵。ときどき見つかるのは髪の線なので、眉の層は作らず土台も変えない
+        for k in man["keys"]:
+            k["brows"] = [None] * len(k["eyes"])
+        save_json(bdir / "manifest.json", man, indent=None)
+        print(
+            f"眉が見つかったのは目 {slots} 個のうち {rate:.0%} (< {MIN_RATE:.0%})。"
+            "眉が見えない絵として、眉の層は作らない"
+        )
+        return
     tiles = []
     for k in man["keys"]:
         face = k.get("face")  # 010: 土台に眉が無いので、元の絵で測るだけにする

@@ -221,6 +221,42 @@ def measure_yaw(recs: list[dict]) -> dict[str, float]:
     }
 
 
+def pick_measured(
+    recs: list[dict], measured: dict[str, float], max_yaw: float, step: float
+) -> list[dict]:
+    """測った yaw でキーを選ぶ。回る速さが一定でない動画 (回り始めが遅いなど) では、フレーム番号の
+    yaw で選ぶと、測った yaw が正面の近くに固まり (同じ向きのキーが並ぶ)、端の向きが足りなくなる。
+
+    段 (同じ pitch) ごとに、yaw 0 のキーから左右へ測った yaw の順にたどり、前に選んだキーから
+    step / 2 以上離れたキーだけを、|yaw| が max_yaw + step / 2 以下の範囲で選ぶ。測れなかったキーは元の yaw で選ぶ
+    """
+    yaw = lambda r: measured.get(r["id"], r["pose"][0])  # noqa: E731
+    rows: dict[float, list[dict]] = {}
+    for r in recs:
+        rows.setdefault(r["pose"][1], []).append(r)
+    out = []
+    for rs in rows.values():
+        zero = next((r for r in rs if r["pose"][0] == 0), None)
+        if zero is None:
+            out += [r for r in rs if abs(yaw(r)) <= max_yaw + 1e-6]
+            continue
+        out.append(zero)
+        for side in (-1, 1):
+            last = yaw(zero)
+            # フレームの順 (元の yaw の順) にたどる。測った yaw が戻るキー (測り違い) は飛ばす
+            for r in sorted(
+                (r for r in rs if r["pose"][0] * side > 0),
+                key=lambda r: abs(r["pose"][0]),
+            ):
+                y = yaw(r)
+                if abs(y) > max_yaw + step / 2:
+                    break
+                if (y - last) * side >= step / 2:
+                    out.append(r)
+                    last = y
+    return out
+
+
 def pose_simplices(poses: np.ndarray) -> list[list[int]]:
     if np.ptp(poses[:, 1]) < 1e-6:
         order = np.argsort(poses[:, 0])
@@ -247,14 +283,18 @@ def main() -> None:
     L = load_json(OUT / "layers.json")
     src = load_json(OUT / "sources.json")
     origs = {f["id"]: f["orig"] for c in src["clips"] for f in c["frames"]}
-    recs = [
+    on_step = [
         r
         for r in L["frames"].values()
-        if abs(r["pose"][0]) <= args.max_yaw + 1e-6
-        and abs(r["pose"][0] / args.step - round(r["pose"][0] / args.step)) < 1e-6
+        if abs(r["pose"][0] / args.step - round(r["pose"][0] / args.step)) < 1e-6
     ]
+    if args.measure_yaw:
+        measured = measure_yaw(on_step)
+        recs = pick_measured(on_step, measured, args.max_yaw, args.step)
+    else:
+        measured = {}
+        recs = [r for r in on_step if abs(r["pose"][0]) <= args.max_yaw + 1e-6]
     recs.sort(key=lambda r: (r["pose"][1], r["pose"][0]))
-    measured = measure_yaw(recs) if args.measure_yaw else {}
     dest = OUT / "bundle"
     if dest.exists():
         shutil.rmtree(dest)
@@ -268,7 +308,9 @@ def main() -> None:
         kd.mkdir()
         shutil.copy(lay / "base.jpg", kd / "base.jpg")
         key = {"id": r["id"], "pose": r["pose"], "base": f"k{i:02d}/base.jpg"}
-        if (lay / "face.jpg").exists():  # 010: 部品つきの元の絵 (眉を測る元。土台には眉が無い)
+        if (
+            lay / "face.jpg"
+        ).exists():  # 010: 部品つきの元の絵 (眉を測る元。土台には眉が無い)
             shutil.copy(lay / "face.jpg", kd / "face.jpg")
             key["face"] = f"k{i:02d}/face.jpg"
         if r["id"] in measured:

@@ -235,7 +235,7 @@
 
 ## 使い方
 
-ビューア: リポジトリのルートで `python3 -m http.server 8123` を実行し、`http://localhost:8123/experiments/009-dense-flow/` を開く (007 のビューアへ移る。007 のビューアの既定の束は `out/orbit-keys-yaw-shared6`)。ほかの束は
+ビューア: `experiments/` で `python3 -m http.server 8124` を実行し、`http://localhost:8124/009-dense-flow/` を開く (007 のビューアへ移る。007 のビューアの既定の束は `out/orbit-keys-yaw-shared6`)。ほかの束は
 `http://localhost:8123/experiments/007-face-driven-avatar/?bundle=../009-dense-flow/out/<束>/bundle/manifest.json` を開く。
 
 ```bash

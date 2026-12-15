@@ -45,6 +45,11 @@ from common import (
 CORE = 9  # 線の半径 (約 7.5) より大きい
 OPEN = 19  # 線の太さより大きい円
 MAX_JUMP = 40
+FLAT_L, FLAT_CHROMA, FLAT_MIN = 200, 16, 0.3  # flatten_iris で塗る色を取る画素と、その最小の割合
+MOUTH_MIN = 60  # 緩めた条件 (line_components の loose) で口とみなす線のかたまりの最小の面積 (px)
+MOUTH_NEAR = 80  # 口のヒントから、かたまりの外接矩形の中心までの最大の距離 (px)
+MOUTH_DARK = 150  # 口の線とみなす暗さ (グレー。肌は 200 より明るい)
+MOUTH_GAP = (25, 5)  # 口の線の切れ目をつなぐ長方形 (幅, 高さ px)
 GLASS_DE = 18  # 眼鏡とみなす色差 (Lab)
 LENS_MAX_AREA = 30000  # レンズの内側の上限 (768px 四方で 1 つ約 8000)。超えたら背景までつながっている
 FILL_BY_SIDE = True  # 消した所を、外の塗りの色の群れごとに埋める
@@ -136,37 +141,54 @@ def describe_pupil(mask: np.ndarray) -> dict:
 # ---- 口 (003 と同じ考え方) ----
 
 
-def line_components(img: np.ndarray):
-    n, lab, st, _ = cv2.connectedComponentsWithStats(dark_mask(img), 8)
+def line_components(img: np.ndarray, loose: bool = False):
+    """口を探す元の、線のかたまり。
+
+    loose: 細い線で描いた口は中ほどが薄く (赤みのグラデーション)、線の暗さ (DARK) ではいくつかに切れる。
+    口のまわりは肌なので、しきい値を MOUTH_DARK まで緩め、横長の長方形 (MOUTH_GAP) で閉じてからかたまりに分ける。
+    太い線の口では、緩めると近くの線とつながるので、緩めない方で見つからないときだけ使う
+    """
+    if not loose:
+        n, lab, st, _ = cv2.connectedComponentsWithStats(dark_mask(img), 8)
+        return lab, st
+    dm = cv2.morphologyEx(
+        dark_mask(img, MOUTH_DARK), cv2.MORPH_CLOSE, np.ones(MOUTH_GAP[::-1], np.uint8)
+    )
+    n, lab, st, _ = cv2.connectedComponentsWithStats(dm, 8)
     return lab, st
 
 
 def mouth_initial(img: np.ndarray, hint) -> np.ndarray | None:
-    lab, st = line_components(img)
-    best, best_d = None, 1e9
-    for i in range(1, len(st)):
-        x, y, w, h, a = st[i]
-        # 頭の輪郭やあごの線は外す (見上げた絵では口の近くを通り、外接矩形の中心が口の近くに来る)
-        if a < 300 or w > 0.45 * img.shape[1]:
-            continue
-        d = np.hypot(x + w / 2 - hint[0], y + h / 2 - hint[1])
-        if d < best_d:
-            best, best_d = i, d
-    return lab == best if best is not None else None
+    for loose, min_area in ((False, 300), (True, MOUTH_MIN)):
+        lab, st = line_components(img, loose)
+        best, best_d = None, 1e9
+        for i in range(1, len(st)):
+            x, y, w, h, a = st[i]
+            # 頭の輪郭やあごの線は外す (見上げた絵では口の近くを通り、外接矩形の中心が口の近くに来る)
+            if a < min_area or w > 0.45 * img.shape[1]:
+                continue
+            # 遠くの線 (髪) を口と取り違えないよう、ヒントの近くだけ見る
+            d = np.hypot(x + w / 2 - hint[0], y + h / 2 - hint[1])
+            if d < best_d and d < MOUTH_NEAR:
+                best, best_d = i, d
+        if best is not None:
+            return lab == best
+    return None
 
 
 def mouth_follow(img: np.ndarray, prev: np.ndarray) -> np.ndarray | None:
-    lab, st = line_components(img)
     near = cv2.dilate(prev.astype(np.uint8), np.ones((15, 15), np.uint8)).astype(bool)
-    ids, counts = np.unique(lab[near], return_counts=True)
-    keep = ids != 0
-    if not keep.any():
-        return None
-    i = ids[keep][np.argmax(counts[keep])]
-    mask = lab == i
-    if not 0.5 < mask.sum() / max(prev.sum(), 1) < 1.6:
-        return None
-    return mask
+    for loose in (False, True):
+        lab, st = line_components(img, loose)
+        ids, counts = np.unique(lab[near], return_counts=True)
+        keep = ids != 0
+        if not keep.any():
+            continue
+        i = ids[keep][np.argmax(counts[keep])]
+        mask = lab == i
+        if 0.5 < mask.sum() / max(prev.sum(), 1) < 1.6:
+            return mask
+    return None
 
 
 def mouth_shape(mask: np.ndarray) -> dict:
@@ -579,10 +601,14 @@ def erase(
         ln = lens[y0:y1, x0:x1]
         src = ((r | ~ln) * 255).astype(np.uint8)  # レンズの外は埋める元にしない
         fill = cv2.inpaint(img[y0:y1, x0:x1], src, 7, cv2.INPAINT_TELEA)
-        if FILL_BY_SIDE:  # レンズに前髪がかかる (上を向くキー) と、レンズの内側にも髪と肌がある
+        if (
+            FILL_BY_SIDE
+        ):  # レンズに前髪がかかる (上を向くキー) と、レンズの内側にも髪と肌がある
             full = out.copy()
             full[y0:y1, x0:x1] = fill
-            fill = fill_by_side(img, region.astype(bool), full, allowed=lens)[y0:y1, x0:x1]
+            fill = fill_by_side(img, region.astype(bool), full, allowed=lens)[
+                y0:y1, x0:x1
+            ]
         use = r & cv2.dilate(ln.astype(np.uint8), disk(9)).astype(bool)
         out[y0:y1, x0:x1][use] = fill[use]
     out[keep] = img[keep]
@@ -591,6 +617,27 @@ def erase(
             region.astype(bool)
             & ~cv2.dilate(keep.astype(np.uint8), disk(5)).astype(bool)
         )
+    return out
+
+
+def flatten_iris(img: np.ndarray, out: np.ndarray, mask: np.ndarray, grow: int) -> np.ndarray:
+    """erase した瞳の跡を、まわりの明るい色 (肌か白目) 1 色で塗り直す。眼鏡のない絵のときに使う。
+
+    色のついた大きな虹彩 (クジラ) は、目の開いた所をほぼ埋め、上はまつげに接する。inpaint はまわりの
+    まつげの黒や虹彩の残りを引き込み、閉じた目の下に灰色のまだらが出る。消した範囲の外側の輪で、
+    明るく色の薄い画素 (L > FLAT_L, 彩度 < FLAT_CHROMA) が FLAT_MIN 以上あれば、その中央値で塗る。
+    塗るのは瞳のマスクの 1〜2 px 外まで (瞳の層がかぶる範囲) で、暗い画素 (残した線) は塗らない
+    """
+    region = cv2.dilate(mask.astype(np.uint8), np.ones((grow, grow), np.uint8))
+    ring = cv2.dilate(region, disk(12)).astype(bool) & ~region.astype(bool)
+    lab = cv2.cvtColor(img, cv2.COLOR_BGR2LAB).astype(np.int32)
+    chroma = np.hypot(lab[..., 1] - 128, lab[..., 2] - 128)
+    light = ring & (lab[..., 0] > FLAT_L) & (chroma < FLAT_CHROMA)
+    if light.sum() < FLAT_MIN * ring.sum():
+        return out
+    tgt = cv2.dilate(mask.astype(np.uint8), disk(3)).astype(bool) & ~(dark_mask(out) > 0)
+    out = out.copy()
+    out[tgt] = np.median(img[light], 0)
     return out
 
 
@@ -754,6 +801,15 @@ def main() -> None:
         for fid, v in track_clip(clip, ngs, src["hints"], found).items():
             found.setdefault(fid, v)  # 正面は両方のクリップに入る。先にたどった方を使う
 
+    # eyes_sam.py の瞳のマスクがあれば、瞳はそれを使う (色のついた虹彩も丸ごと取れる)。口はここでたどったもの
+    sam = OUT / "eye-masks.npz"
+    if sam.exists():
+        masks = np.load(sam)
+        print(f"瞳: {sam.name} を使う")
+        for fid, v in found.items():
+            if fid in masks:
+                v["pupils"] = [m if m.any() else None for m in masks[fid]]
+
     dest = OUT / "layers"
     records = {}
     for fid, f in frames.items():
@@ -813,6 +869,8 @@ def main() -> None:
         for p in pupils if not f.get("fl") else []:
             lens = lens_of(g[1], o, p) if g else None
             base = erase(base, p, 9, lens, filled)
+            if lens is None:
+                base = flatten_iris(o, base, p, 9)
         rec["mouth"] = None
         if v["mouth"] is not None:
             rec["mouth"] = mouth_shape(v["mouth"])

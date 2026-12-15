@@ -4,9 +4,9 @@
 # ///
 """ビューアを headless の Chromium で開き、決めた値で描いた絵を並べた一覧を作る (確認用)。
 
-    uv run build/capture.py [--url http://localhost:8123/experiments/007-face-driven-avatar/] [--set NAME]
+    uv run build/capture.py [--url http://localhost:8124/007-face-driven-avatar/] [--set NAME]
 
-先に静的サーバ (リポジトリのルートで python -m http.server 8123) を立てておく。
+先に静的サーバ (experiments/ で python3 -m http.server 8124) を立てておく。
 出力: out/sheet-viewer-<NAME>.jpg (AVATAR_OUT を指定したらその下)
 """
 
@@ -133,7 +133,7 @@ COLS = {"expr": 5, "walk": 6}
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument(
-        "--url", default="http://localhost:8123/experiments/007-face-driven-avatar/"
+        "--url", default="http://localhost:8124/007-face-driven-avatar/"
     )
     ap.add_argument("--set", default="basic", choices=list(SETS) + ["all"])
     ap.add_argument("--cell", type=int, default=384)
