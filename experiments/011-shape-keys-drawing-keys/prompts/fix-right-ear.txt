@@ -1,0 +1,8 @@
+This is a 2x2 sheet of one character, separated by thin gray lines. The top row is the model: the girl turned to the viewer's right, at two angles. The bottom row shows the same two turns with the head tilted up a little more.
+
+Change only the ear and the temple of the glasses in the two bottom cells, so that they are drawn like in the cell directly above:
+- Remove the small extra line inside the ear. The inside of the ear is plain skin color.
+- The temple of the glasses is one straight black line that goes from the lens, across the hair edge, over the skin, and ends at the top of the ear, where it touches the upper tip of the ear outline, as in the cell above. It must not stop at the edge of the hair. In the bottom cells it slopes slightly down toward the ear.
+- The ear outline is an open "C", as in the cell above: it starts at the end of the temple, goes around to the back and down, and ends at the jaw. The skin of the ear continues into the skin of the cheek with no line between them.
+
+Keep everything else exactly as it is, at the same position: both top cells, the face, eyes, lenses, hair, bangs, ponytail, shirt, colors, line thickness, the gray grid lines and the plain white background. No text.

@@ -19,6 +19,7 @@ const loadImage = (src) =>
 function measureLens(k, e) {
   const [x, y, w, h] = e.rect;
   const fb = [x - w * 0.3, y - h * 0.25, x + w * 1.3, y + h * 1.2, y - h * 0.45];
+  if (k.rims) return rimLens(k.rims.v, e.center, k.rims.width) ?? fb;
   const g = k.glasses;
   if (!g?.img) return fb;
   const [gx, gy, gw, gh] = g.rect;
@@ -51,6 +52,95 @@ function measureLens(k, e) {
   return [lf[0] + 1 + gx, up[1] + 1 + gy, rt[0] + gx, dn[1] + gy, ft + gy];
 }
 
+// ---- 眼鏡の枠 ----
+// 枠を値で持つ束 (011 の bake.py --rims) では、枠とブリッジも瞳や口と同じく、値をキーの重みで混ぜて画面の座標で描く。
+// 絵をメッシュで寄せると、顔の輪郭の外に出る奥の枠は対応点が粗くてにじむ。つるだけは絵のまま、眼鏡の層に残っている
+
+/** 枠の曲線 (角の丸い楕円) の点。v = [中心 x, y, 半径 x, y, 傾き, 角ばり]。角ばり 2 で楕円 */
+function rimCurve([cx, cy, rx, ry, rot, sq], n = 120) {
+  const co = Math.cos(rot),
+    si = Math.sin(rot);
+  const pw = (t) => Math.sign(t) * Math.abs(t) ** (2 / sq);
+  return Array.from({ length: n }, (_, i) => {
+    const t = (i / n) * Math.PI * 2;
+    const x = rx * pw(Math.cos(t)),
+      y = ry * pw(Math.sin(t));
+    return [cx + co * x - si * y, cy + si * x + co * y];
+  });
+}
+
+/** 閉じた折れ線が、座標 a (0: x, 1: y) = v の直線と交わる所の、もう一方の座標 (小さい順) */
+function crossings(pts, a, v) {
+  const out = [];
+  pts.forEach((p, i) => {
+    const q = pts[(i + 1) % pts.length];
+    if (p[a] < v !== q[a] < v) out.push(lerp(p[1 - a], q[1 - a], (v - p[a]) / (q[a] - p[a])));
+  });
+  return out.sort((x, y) => x - y);
+}
+
+/** measureLens と同じ値を、枠の値から求める。目の中心を囲む枠が無ければ null */
+function rimLens(rims, c, width) {
+  for (const v of rims) {
+    const pts = rimCurve(v);
+    const xs = crossings(pts, 1, c[1]),
+      ys = crossings(pts, 0, c[0]);
+    const h = width / 2;
+    if (xs.length < 2 || ys.length < 2) continue;
+    const [l, r, t, b] = [xs[0], xs.at(-1), ys[0], ys.at(-1)];
+    if (l + h < c[0] && c[0] < r - h && t + h < c[1] && c[1] < b - h) return [l + h, t + h, r - h, b - h, t - h];
+  }
+  return null;
+}
+
+/** 向きでの枠 2 つとブリッジの線。枠の値が無い束では null */
+export function rimsAt(bundle, loc) {
+  if (!bundle.rims) return null;
+  const b = blend(bundle, loc, (k) => k.rims);
+  if (!b) return null;
+  const v = [0, 1].map((s) => b.mix((r) => r.v[s]));
+  const curves = v.map((x) => rimCurve(x));
+  // ブリッジ: 左の枠の右側と右の枠の左側を、同じ高さで結ぶ
+  const y = (v[0][1] + v[1][1]) / 2 + b.mix((r) => r.bridge);
+  const x0 = crossings(curves[0], 1, y).at(-1),
+    x1 = crossings(curves[1], 1, y)[0];
+  const xs = curves.map((c) => c.map((p) => p[0]));
+  // 横を向くと、奥のレンズ越しに奥のつるが見える。その側だけ、切る位置を枠の端からレンズの中央へ 15°〜25° の間でずらす
+  const yaw = blend(bundle, loc, (k) => k.pose).mix((q) => q[0]);
+  const far = Math.min(Math.max((Math.abs(yaw) - 15) / 10, 0), 1);
+  const toCenter = (edge, s) => edge + (v[s][0] - edge) * far;
+  const left = Math.min(...xs[0]),
+    right = Math.max(...xs[1]);
+  return {
+    curves,
+    bridge: x0 != null && x1 != null && x0 < x1 ? [[x0, y], [x1, y]] : null,
+    // つるの絵はこの範囲の外側だけに描く (renderer.js)。手前側は枠の線の芯まで
+    span: yaw < 0 ? [toCenter(left, 0), right] : [left, toCenter(right, 1)],
+  };
+}
+
+/** 枠とブリッジを描く。瞳・眉・記号より手前なので、drawParts の最後に呼ぶ */
+function drawRims(ctx, rims, { width, bridge_width }, line) {
+  ctx.globalAlpha = 1;
+  ctx.strokeStyle = line;
+  ctx.lineJoin = "round";
+  ctx.lineCap = "butt";
+  if (rims.bridge) {
+    ctx.lineWidth = bridge_width;
+    ctx.beginPath();
+    ctx.moveTo(...rims.bridge[0]);
+    ctx.lineTo(...rims.bridge[1]);
+    ctx.stroke();
+  }
+  ctx.lineWidth = width;
+  for (const c of rims.curves) {
+    ctx.beginPath();
+    c.forEach((p) => ctx.lineTo(...p));
+    ctx.closePath();
+    ctx.stroke();
+  }
+}
+
 export async function loadBundle(url) {
   const res = await fetch(url);
   if (!res.ok) throw new Error(`${url}: ${res.status}`);
@@ -70,6 +160,7 @@ export async function loadBundle(url) {
           loadImage(dir + k.ponytail.mask).then((im) => (k.ponytail.img = im)),
         );
       await Promise.all(jobs);
+      if (k.rims) k.rims.width = m.rims.width;
       for (const e of k.eyes) if (e) e.lens = measureLens(k, e);
     }),
   );
@@ -218,8 +309,9 @@ function blend(bundle, loc, get) {
  * @param {import("./params.js").AvatarParams} p
  * @param {{eyes:boolean, mouth:boolean}} show
  * @param {import("./expression.js").Expression} ex  表情
+ * @param {ReturnType<typeof rimsAt>} rims  眼鏡の枠。描かないときは null
  */
-export function drawParts(ctx, bundle, loc, p, show, ex) {
+export function drawParts(ctx, bundle, loc, p, show, ex, rims = null) {
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.clearRect(0, 0, ctx.canvas.width, ctx.canvas.height);
   const lc = blend(bundle, loc, (k) => k.line_color);
@@ -278,6 +370,7 @@ export function drawParts(ctx, bundle, loc, p, show, ex) {
     drawMouth(ctx, m, p.mouthOpen, p.mouthRound, p.yaw, line, ex.mouthCurve);
   }
   drawMarks(ctx, eyeInfo, ex, line, thick);
+  if (rims) drawRims(ctx, rims, bundle.rims, line);
   ctx.globalAlpha = 1;
 }
 

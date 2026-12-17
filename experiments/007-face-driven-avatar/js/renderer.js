@@ -4,6 +4,7 @@
 //    頂点 = Σ w_k P_k、各キーの絵は P_k の位置から引く。メッシュから捨てた三角形の穴は、先に敷いた単純な重ね合わせで埋まる
 // 2. 瞳と口: rig.drawParts が画面の座標で描いた透明なキャンバスを重ねる
 // 3. 眼鏡: 各キーの眼鏡の層を 1 と同じメッシュで寄せて重ねる。瞳より手前なので、まばたきで枠が欠けない
+//    枠を値で持つ束 (011) では、枠とブリッジは 2 のキャンバスに描いてあり、ここで重ねるのはつるだけ。枠の内側には描かない
 // 4. 仕上げ: 出力の画素から元の画素を引く逆写像を 3 つ重ねる
 //    - roll: 頭 (首の付け根から見て上の方) を首の付け根を軸に回す
 //    - pitch (近似): 上下のキーが無いとき、顔の中ほどを上下にずらす (球の表面が回るように中心ほど大きく)
@@ -56,12 +57,17 @@ vec4 mixKeys(vec2 q0, vec2 q1, vec2 q2, float occ) {
   vec4 s = c.x * a0 + c.y * a1 + c.z * a2;
   return s.a > 1e-4 ? vec4(s.rgb / s.a, s.a) : vec4(0.0);
 }`;
+// 眼鏡の枠を値から描く束で、つるの絵を枠の外側 (x が cut の範囲の外) だけに描く。cut.x >= cut.y なら全部描く
+const CUT = `
+uniform vec2 cut;
+float outside() { return gl_FragCoord.x > cut.x && gl_FragCoord.x < cut.y ? 0.0 : 1.0; }`;
 const FS_MESH = `#version 300 es
 precision highp float;
 in vec2 p0; in vec2 p1; in vec2 p2; in float occ;
 ${SAMPLE}
+${CUT}
 out vec4 color;
-void main() { color = mixKeys(p0, p1, p2, occ); }`;
+void main() { color = mixKeys(p0, p1, p2, occ); color.a *= outside(); }`;
 const VS_QUAD = `#version 300 es
 in vec2 pos; out vec2 uv;
 void main() { uv = vec2(pos.x * 0.5 + 0.5, 0.5 - pos.y * 0.5); gl_Position = vec4(pos, 0.0, 1.0); }`;
@@ -70,9 +76,10 @@ const FS_FILL = `#version 300 es
 precision highp float;
 in vec2 uv; uniform float size;
 ${SAMPLE}
+${CUT}
 out vec4 color;
 uniform float tint;
-void main() { vec2 p = uv * size; color = mixKeys(p, p, p, 0.0); color.rgb = mix(color.rgb, vec3(1.0, 0.0, 1.0), tint * 0.5); }`;
+void main() { vec2 p = uv * size; color = mixKeys(p, p, p, 0.0); color.a *= outside(); color.rgb = mix(color.rgb, vec3(1.0, 0.0, 1.0), tint * 0.5); }`;
 const FS_COPY = `#version 300 es
 precision highp float;
 in vec2 uv; uniform sampler2D img; out vec4 color;
@@ -278,6 +285,7 @@ export class Renderer {
     const fw = this.fw ?? [0, 0, 0];
     gl.uniform3f(prog.U.fw, fw[0], fw[1], fw[2]);
     gl.uniform1f(prog.U.size, this.size);
+    gl.uniform2f(prog.U.cut, ...((layer === "glasses" && this.cut) || [0, 0]));
   }
 
   quadDraw(prog) {
@@ -300,6 +308,7 @@ export class Renderer {
 
   /**
    * @param {object} f  { simplex, weights, keys[] (単体のキー), parts (瞳と口のキャンバス), glasses (bool),
+   *   glassesCut (眼鏡の層を描かない x の範囲 [左, 右]。無ければ全部描く),
    *   masks[] (キーのおさげ画像 or null), tail: {root, tip, th1, th2} | null, roll (rad), neck,
    *   pitch (-1〜1), head: {c, r}, showMap, warp, colorWeights (色の重み。無ければ weights),
    *   shapeWeights (メッシュの形の重み。単体の外へ延ばした負の値もありうる。無ければ weights),
@@ -312,6 +321,7 @@ export class Renderer {
       S = this.size;
     this.inkSharp = f.inkSharp ?? 0;
     this.occSharp = f.occSharp ?? 0;
+    this.cut = f.glassesCut;
     const pad3 = (x) => [...x, 0, 0].slice(0, 3);
     // 描く単体 (今のもの、溶かしている途中なら前のもの)。形の重み w、色の重み cw、線の溶かしの重み fw、キー
     const layer = (g) => ({

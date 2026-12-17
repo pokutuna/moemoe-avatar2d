@@ -1,0 +1,15 @@
+This image is a 5x5 head-angle reference sheet of one character, separated by thin gray lines. The middle row is already drawn: the same {{subject}} turned from the viewer's left (left end, about 30 degrees), through facing the viewer (center), to the viewer's right (right end, about 30 degrees), in 15 degree steps. The other four rows are empty.
+
+Fill the twenty empty cells so that the whole sheet reads as one consistent turnaround of the same head. Each column keeps the left-right turn of the middle-row cell in that column; only the up-down tilt changes by row:
+- Row 1 (top): head tilted UP about 20 degrees (chin raised, looking upward). The face moves up, the underside of the chin and jaw becomes visible, the eyes{{glasses}} sit higher on the face.
+- Row 2: head tilted UP about 10 degrees, halfway between row 1 and the middle row.
+- Row 3 (middle): already drawn, pitch 0.
+- Row 4: head tilted DOWN about 10 degrees, halfway between the middle row and row 5.
+- Row 5 (bottom): head tilted DOWN about 20 degrees (chin lowered, looking downward). The top of the head and the hair become more visible, the face is shorter, the eyes{{glasses}} sit lower.
+
+Strict rules:
+- Do not change the middle row at all. Keep its pixels, position and size as they are.
+- Every cell has the same framing as the middle row: the same head size, the head centered at the same place in its cell, {{body}} at the bottom of the cell in the same place. Only the head rotates; the body does not move.
+- Neighboring cells must differ only by a small, smooth change of head angle, so that the sheet could be played as an animation.
+- Same drawing style: the same line weight, the same {{paint}}, and the same {{looks}}.
+- Plain white background. Keep the thin gray grid lines. No text, no labels, no arrows.

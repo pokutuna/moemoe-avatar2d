@@ -1,0 +1,14 @@
+This image is a 4x4 head-angle reference sheet of one character, separated by thin gray lines. Rows 1 and 3 are complete: they are the model sheet and show the girl turned to different sides. Row 1 goes from a strong turn to the viewer's left to the front view; row 3 goes from the front view to a strong turn to the viewer's right.
+
+Rows 2 and 4 show the same head turns with the head tilted DOWN about 10 degrees more than the row above. The front view of each (last cell of row 2, first cell of row 4) is already drawn and shows exactly how large the tilt is: compare it with the front view above it. When the head tilts down, the eyes, glasses, mouth and cheeks move down on the face, the top of the head shows more and the chin looks shorter; seen from the side, the temple of the glasses slopes up from the lens toward the ear. Fill the six empty cells (the first three of row 2, the last three of row 4) with that same additional tilt. Each cell keeps the left-right turn of the cell directly above it.
+
+Most important: every line of the side of the head is drawn exactly as in the cell directly above it.
+- The ear has the same shape and size, and the same part of it is covered by hair. Where the hair strand covers the top of the ear, it covers it in the same way; where the whole ear is visible, the whole ear stays visible. Follow the cell above for the ear, not the front view.
+- The tip of the hair strand, and the place where the temple of the glasses ends at the ear, are the same as in the cell above.
+- The short line of the jaw in front of the ear is present only where the cell above has it, with the same length. If the cell above has no such line on the cheek, do not draw one.
+
+Strict rules:
+- Do not change the ten cells that are already drawn. Keep their pixels, position and size.
+- Same framing as the cell above: the same head size, the head at the same place, the shoulders, pink shirt and ponytail in the same place. Only the head tilts; the body does not move.
+- Same drawing style: thick black outlines with the same line weight, flat colors, the same hair color and bangs, the same ponytail with the pink hair tie, the same thin black glasses, the same black oval pupils, the same smile and pink cheeks.
+- Plain white background. Keep the thin gray grid lines. No text, no labels, no arrows.

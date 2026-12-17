@@ -1,0 +1,14 @@
+This image is a 4x4 head-angle reference sheet of one character, separated by thin gray lines. Rows 1 and 3 are complete: they are the model sheet and show the {{subject}} turned to different sides. Row 1 goes from a strong turn to the viewer's left to the front view; row 3 goes from the front view to a strong turn to the viewer's right.
+
+Rows 2 and 4 show the same head turns with the head tilted {{DIR}} about 10 degrees more than the row above. The front view of each (last cell of row 2, first cell of row 4) is already drawn and shows exactly how large the tilt is: compare it with the front view above it. With this tilt, the eyes{{glasses}}, mouth and cheeks {{motion}}. Fill every empty cell of rows 2 and 4 with that same additional tilt. Each cell keeps the left-right turn of the cell directly above it.
+
+Most important: every line of the side of the head is drawn exactly as in the cell directly above it.
+- The ear has the same shape and size, and the same part of it is covered by hair. Where hair covers the top of the ear, it covers it in the same way; where the whole ear is visible, the whole ear stays visible. Follow the cell above for the ear, not the front view.
+- The tips of the hair strands are at the same place as in the cell above.
+- The short line of the jaw in front of the ear is present only where the cell above has it, with the same length. If the cell above has no such line on the cheek, do not draw one.
+{{left}}{{right}}
+Strict rules:
+- Do not change the cells that are already drawn. Keep their pixels, position and size.
+- Same framing as the cell above: the same head size, the head at the same place, {{body}} in the same place. Only the head tilts; the body does not move.
+- Same drawing style: the same line weight, the same {{paint}}, and the same {{looks}}.
+- Plain white background. Keep the thin gray grid lines. No text, no labels, no arrows.

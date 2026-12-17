@@ -1,0 +1,23 @@
+{
+ "subject": "girl",
+ "looks": "hair color and bangs, the same side ponytail with the pink hair tie on the same side, the same thin black glasses, the same black oval pupils, the same smile and pink cheeks",
+ "eyes": "solid black ovals with a small white highlight",
+ "paint": "flat colors",
+ "body": "the shoulders and pink shirt",
+ "glasses": true,
+ "sides": {
+  "left": [
+   "Row 2 (facing the viewer's left): the top of the ear is hidden under the long hair strand. The strand sweeps down from the bangs and its pointed tip ends at the outer top corner of the ear, so the strand closes the ear from above like a flat lid. Only the lower part of the ear is visible: a shape like the letter \"D\" lying under the strand. NEVER draw a round top of the ear, and never draw a full circle ear in row 2, even if the front view with more tilt shows a round ear."
+  ],
+  "right": [
+   "Row 4 (facing the viewer's right): the ear is an open letter \"C\". The temple of the glasses runs in a straight line past the hair edge, over the skin, and its end touches the upper tip of the \"C\", as in row 3. The temple does not stop at the hair."
+  ]
+ },
+ "inner": {
+  "p+20": {"left": [10, 20], "right": [20, 25]},
+  "p-10": {"left": [10, 20], "right": [20, 25]},
+  "p-20": {"left": [15, 25], "right": [20, 25]}
+ },
+ "ear": {"y": [330, 480], "shift": {"p+10": 0, "p+20": 0, "p-10": 5, "p-20": 15}},
+ "neck": ["p-10/left"]
+}

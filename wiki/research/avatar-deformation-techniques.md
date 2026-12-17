@@ -3,7 +3,7 @@ type: Research
 title: アバターの動かし方と画像変形技術の概観
 description: 基礎知識の整理。アバターの方式 (差し替え / 2D リグ / 2.5D / 3D / ニューラル) と、それを支える画像変形技術 (クロスフェード、ワープ、モーフィング、流れ場、メッシュ変形、ARAP・MLS、ビューモーフィング、2.5D カートゥーンモデル、フレーム補間) の意味・長所・弱点。最後にこのプロジェクトの位置づけ
 tags: [morphing, optical-flow, mesh-deformation, prior-art]
-timestamp: 2026-10-13T12:00:00+09:00
+timestamp: 2026-12-15T16:10:00+09:00
 sources:
   - https://en.wikipedia.org/wiki/Morphing
   - https://en.wikipedia.org/wiki/Image_warping
@@ -212,7 +212,8 @@ sources:
 - 2.5D が持つべき情報: パーツごとのキービューの絵、各キービューの角度、キービューごとの形、角度ごとの前後関係と見え隠れ、(Rivers の場合) パーツの 3D の基準点
 - Live2D (`.moc3`) と Inochi2D (`.inp`) の「パラメータ × キーフォーム」の形式は、3D の基準点以外を表せる。基準点は格子点ごとの移動量と描画順に焼き込めば代わりになり、格子点の間は 2D の線形補間になる
 - そのため、配布は 2.5D を Inochi2D に焼き込む形にし、焼き込む前の情報は自前の中間表現に持たせる。層を分けるなら、中間表現に「角度ごとの前後関係」を足す必要がある
-- アニメ制作ツールの頭部回転機能 (Cartoon Animator の 360 Head Creator、Toon Boom Harmony の Master Controller など) や、Spine・Rive に 2 次元の角度ブレンドがあるかは未確認
+- アニメ制作ツールの頭部回転機能 (Toon Boom Harmony の Master Controller など) や、Spine・Rive に 2 次元の角度ブレンドがあるかは未確認
+  - Cartoon Animator の 360 Head Creator は 2026-12-15 に調べた。最大 25 の角度点にパーツごとの変形・差し替え・前後関係を手で設定し、点の間は線形補間する ([補間して動かす配信アバターツール](morphing-avatar-tools.md))
 
 ## 関連
 
@@ -221,4 +222,4 @@ sources:
 - [INP ファイル形式](inochi2d-inp-format.md)
 - [Live2D Cubism を生成先にできるか](live2d-cubism.md)
 - [格子補間を Inochi2D で表す案](../ideas/inochi2d-grid-morph-mapping.md)
-- 詳しく調べたページ: [2.5D カートゥーンモデル](2.5d-cartoon-models.md)、[アニメ絵の対応・流れ場](anime-correspondence.md)、[See-through (層分解)](see-through-layer-decomposition.md)、[PNGTuber](pngtuber.md)、[Mesh Avatar Studio](mesh-avatar-studio.md)、[Anime2.5DRig](anime-2.5d-rig.md)
+- 詳しく調べたページ: [2.5D カートゥーンモデル](2.5d-cartoon-models.md)、[補間して動かす配信アバターツール](morphing-avatar-tools.md)、[アニメ絵の対応・流れ場](anime-correspondence.md)、[See-through (層分解)](see-through-layer-decomposition.md)、[PNGTuber](pngtuber.md)、[Mesh Avatar Studio](mesh-avatar-studio.md)、[Anime2.5DRig](anime-2.5d-rig.md)

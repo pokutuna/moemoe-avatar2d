@@ -1,31 +1,55 @@
-# 手順書: 参照画像からアバターの束を作る
+# 手順書: 1 枚絵からアバターの束を作る
 
-キャラの 1 枚絵から、007 のビューアで動かせる束 (bundle) を作る。キャラは 2 通りある。
+キャラの 1 枚絵から、007 のビューアで動かせる束 (bundle) を作る。左右と上下のどちらにも顔を動かせる。キャラは 2 通りある。
 
 - **yokko の着せ替え**: 元の絵 `imgs/yokko-gen.png` の服や眼鏡の有無を変えたもの
 - **別のキャラ**: yokko とは別のキャラ。そのキャラの絵 (三面図など) が 1 枚あればよい
 
-流れは「参照画像 → 360° 回転動画 → 眼鏡を消した回転動画 → sources / 瞳のマスク / layers / bundle (まばらなメッシュの束) →
-密なメッシュの束 → 全キーで 1 つのメッシュを共有する束 → ビューアと数で確かめる」。
+| 段階 | すること | 手順 |
+| --- | --- | --- |
+| 1 | 1 枚絵から、左右の回転動画と、正面で上下を向く動画を作る | 1, 2, 5-2, 5-3 |
+| 2 | 回転動画から斜めと真横のフレームを切り出し、設定画にする | 5-4 |
+| 3 | 設定画を見本に、上下の段の左右の絵を描かせる。正面に近い 10° の段から先に作り、20° の段はそれを見本にする | 5-4 |
+| 4 | その絵から段ごとに回転動画を作り、目と口の高さを段の中でそろえる | 5-5 |
+| 5 | 眼鏡を消し、瞳・口・眉・眼鏡を取り出す | 3, 4, 5-5, 6-1 |
+| 6 | 全部の絵を 1 つのメッシュでつなぎ、眼鏡の枠を値から描く | 6-2〜6-4 |
 
-最後に作る**共有メッシュの束**は、全キーが 1 つの格子を共有する束 (009 の 6、[wiki](../../wiki/ideas/shared-canonical-mesh.md))。
-向きの三角形 (単体) の境で形が跳ばないので、カメラで顔を動かしたときに線が滑らかに動く。途中のまばらな束と密な束は、
-共有メッシュの束を作るための材料で、手順 7 で比べる相手にも使う。
+ここで**段**は、同じ上下の向き (pitch) の絵の並び。正面の高さの段 (pitch 0) と、±10°、±20° の 5 段ある。
+スクリプトでは上下の 4 段を `p+10` `p-10` `p+20` `p-20` と呼ぶ (+ が見上げ)。
+左右の角度は、手順 5 までは**名目の角度**で書く。73 フレームで 1 周する動画の、1 フレームを 5° と数えた値で、- が画面の左向き。
+正面の近くは回りが遅く、実際の向きはこれより小さい (名目 30° が実測 11〜14°、45° が 27° ほど)。束にするとき (6-2) に、絵から測った向きに置き換える。
+
+この流れにした理由と試した結果は [011 の README](../011-shape-keys-drawing-keys/README.md) と
+[wiki](../../wiki/ideas/staged-build-flow.md) にある。
+
+## 2 つのモード
+
+| モード | すること |
+| --- | --- |
+| **止めない** | 検査の数と一覧の絵を、実行する人が下の各手順の基準で判断し、外れたら作り直して最後まで進む |
+| **止める** | 止めないモードと同じことをしたうえで、5-4 と 5-5 の「止めるモードのとき」で、一覧の絵を依頼した人に見せて返事を待つ |
+
+どちらにするかは、依頼に書いてあればそれに従う。書いていなければ、次のコマンドの出力で決める。
+
+```bash
+ls experiments/007-face-driven-avatar/characters/<name>.json
+```
+
+- `No such file or directory` (初めて作るキャラ): 止めるモード
+- パスが出る (前に作ったことのあるキャラ): 止めないモード
 
 ## 完了の条件
 
-次の 4 つがそろえば完了。
+次の 4 つがそろえば完了。`<final>` は、眼鏡ありの絵なら `<name>-rims`、眼鏡なしの絵なら `<name>-shared`。
 
-1. `experiments/007-face-driven-avatar/out/<name>-shared/bundle/manifest.json` があり、
+1. `experiments/007-face-driven-avatar/out/<final>/bundle/manifest.json` があり、
    `jq -c .shared_mesh` が `null` でない値 (`{"root":…,"step":6,"refine":6}`) を出す
-2. `experiments/007-face-driven-avatar/out/<name>-shared/` に `sheet-viewer-basic.jpg` と `sheet-viewer-expr.jpg` がある
-3. `out/<name>-shared/flicker.json` と `out/<name>-dist/flicker.json` があり、手順 7-4 の合格の基準を満たす
-4. ブラウザで `http://localhost:8124/007-face-driven-avatar/?bundle=out/<name>-shared/bundle/manifest.json` を開くと、
-   右側の情報欄に「キー <N> 枚 (yaw …)」と出て、キャラが表示される。`<N>` は手順 4-4 で記録したキーの数
+2. `experiments/007-face-driven-avatar/out/<final>/` に `sheet-viewer-basic.jpg`、`sheet-viewer-expr.jpg`、`sheet-viewer-pitch.jpg` がある
+3. `out/<final>/flicker.json` と `out/<name>-dist/flicker.json` があり、手順 7-3 の合格の基準を満たす
+4. ブラウザで `http://localhost:8124/007-face-driven-avatar/?bundle=out/<final>/bundle/manifest.json` を開くと、
+   右側の情報欄に「キー <N> 枚 (yaw …, pitch -20〜20°)」と出て、キャラが表示される。`<N>` は手順 6-2 で記録したキーの数
 
-上下の向き (pitch) のキーも作るときは、手順 6 を手順 7 の前に実行する。そのときは 4 の情報欄に「pitch -20〜20°」も出て、
-`out/<name>-shared/sheet-viewer-pitch.jpg` もそろえば完了。手順 6 は yokko の着せ替えのときだけ実行できる
-(プロンプトが yokko の見た目を前提にしている)。実行するかは依頼の時点で決めておく (費用が手順 1〜3 の数十倍かかる)。
+上下の段を作らないとき (値の決め方を参照) は、2 の `sheet-viewer-pitch.jpg` と 4 の「pitch -20〜20°」は要らない。
 
 途中で止める終わり方 (下の各手順の「止める」) に当たったら、そこで止めて、どの手順のどの観察で止めたかを記録する。
 
@@ -33,18 +57,18 @@
 
 | 値 | 決め方 | 使う所 |
 | --- | --- | --- |
-| `<name>` | 実行する人が決める。英小文字・数字・ハイフンだけの短い名前 (例: `yokko-hoodie`、`whale`) | 出力先 `out/<name>`、動画のファイル名 |
-| キャラの種類 | 依頼で決まる。yokko の着せ替えか、別のキャラか | 手順 1, 4-4, 6 の分かれ道 |
+| `<name>` | 実行する人が決める。英小文字・数字・ハイフンだけの短い名前 (例: `yokko-hoodie`、`whale`)。`rows-yokko` は試運転で使用済み | 出力先 `out/<name>`、設定ファイル、動画のファイル名 |
+| モード | 上の「2 つのモード」で決まる | 手順 5 |
+| 上下の段 | 依頼に「左右だけでよい」と書いてあれば作らない。無ければ作る | 手順 5 を飛ばすか |
+| キャラの種類 | 依頼で決まる。yokko の着せ替えか、別のキャラか | 手順 1, 5-1 の分かれ道 |
 | `<change>` | yokko の着せ替えのとき、実行する人が決める。元の絵から何を変えるか (例: 「ピンクのシャツを紺のパーカーにする」) | 手順 1 のプロンプト |
 | `<sheet>` | 別のキャラのとき、依頼で渡される。そのキャラの絵のパス (例: `imgs/whale-maid-sheet.png`) | 手順 1 |
 | `<design>` | 別のキャラのとき、`<sheet>` を見て英語で書く。髪型・髪の色・飾り・服の特徴を 5 つ前後 (例: `maid headdress, ahoge, whale-fin ears, light blue bows, long wavy blue hair, maid outfit collar`) | 手順 1 のプロンプト |
 | `<ref>` | 手順 1 で決まる。参照画像のパス | 手順 2 |
 | `<orbit>` | 手順 2 で決まる。`imgs/<name>-orbit.mp4` | 手順 3, 4 |
 | `<orbit-ng>` | 手順 3 で決まる。眼鏡を消した回転動画のパス | 手順 4 |
-| 眼鏡の有無 | 手順 1 の参照画像を見て決まる | 手順 3, 4-3, 4-4 の分かれ道 |
-| `<hints>` | 手順 4-1 で決まる。`sources.py` に付けた `--eyes` と `--mouth` (付けなければ無し) | 手順 4-1, 6-6 |
-| `<N>` | 手順 4-4 で決まる。束のキーの数 | 完了の条件、手順 5 |
-| `<looks>` | 手順 6 で、`<ref>` を見て英語で書く。眼鏡と服 (例: `thin black glasses and a navy hoodie`、眼鏡なしなら `a navy hoodie`) | 手順 6 のプロンプト |
+| 眼鏡の有無 | 手順 1 の参照画像を見て決まる | 手順 3, 4-3, 5, 6-4 の分かれ道 |
+| `<N>` | 手順 6-2 で決まる。束のキーの数 | 完了の条件 |
 
 ## 前提
 
@@ -57,30 +81,47 @@
 yokko の着せ替えでは、画面右に肩へ垂れるおさげが揺れる (おさげは茶色の髪の色で見つけている)。別のキャラや、髪の色を変えた絵では
 おさげの層ができず、髪は揺れない。ほかは動く。
 
-費用 (OpenRouter): 手順 1 が約 $0.14、手順 3 (眼鏡あり) が約 $0.09、手順 6 が約 $5.2 (眼鏡なしの絵なら約 $4.0。作り直しがあれば増える)。手順 2 は HF Space で、OpenRouter の費用はかからない
-(HF アカウントの ZeroGPU 割り当てを使う)。手順 4〜7 はこのマシンだけで動き、費用はかからない。時間は手順 4 が 10 分、手順 7 が 30〜40 分ほど
-(手順 6 のキーがあると手順 7 は 1 時間ほど)。
+費用 (OpenRouter) の目安:
+
+| 手順 | 眼鏡あり | 眼鏡なし |
+| --- | --- | --- |
+| 1 参照画像 | $0.14 | $0.14 |
+| 3 回転動画の眼鏡を消す | $0.09 | なし |
+| 5-2 正面の上下の絵 | $0.25 | $0.13 |
+| 5-3 正面で上下を向く動画 4 本 | $0.24 | $0.24 |
+| 5-4 左右の絵 (4 段) | $0.52 | $0.52 |
+| 5-5 眼鏡を消す (4 段、2 枚ずつ) | $0.97 | なし |
+| 合計 (作り直しなし) | 約 $2.2 | 約 $1.0 |
+
+作り直しは、絵 1 枚につき約 $0.13。回転動画 (手順 2 の 1 本と 5-5 の 20 本) は HF Space で作り、OpenRouter の費用はかからない
+(HF アカウントの ZeroGPU の割り当てを使う)。手順 4、6、7 はこのマシンだけで動く。手順 6 は 125 キーで 25 分ほど、手順 7 は 1 時間ほどかかる。
 
 ## 共通の準備
 
-以下のコマンドはすべてリポジトリのルートで実行する。
+以下のコマンドはすべてリポジトリのルートで、同じ端末で実行する。`<name>` を決めたら最初に次を実行する。端末を開き直したら、もう一度実行する。
 
 ```bash
 set -a; . ./.env; set +a
+N=<name>
+A=experiments/007-face-driven-avatar; D=experiments/011-shape-keys-drawing-keys/build; O=$A/out/$N
+export AVATAR_OUT=out/$N
+rows() { uv run $A/build/rows.py "$@"; }
+sheet() { uv run tools/gen_image.py -m google/gemini-nano-banana-3 -i "$1" --prompt-file "$2" --aspect-ratio 1:1 --resolution 4K --name "$3" -o "$4"; }
 ```
 
-- `.env` に `OPENROUTER_API_KEY` が入っていること。手順 1 と 3 で使う
-- `~/.cache/huggingface/token` があること (HF にログイン済み)。手順 2 と 4-2 で使う。無ければ `uvx --from huggingface_hub hf auth login` でログインする
-- 手順 4-2 は初回に SAM 2 のモデル (`facebook/sam2.1-hiera-large`、約 900MB) を HF から落とす
+- `AVATAR_OUT` は build スクリプトの出力先 (007 のディレクトリからの相対パス)。付いていないと既定の `out/` (今の束) を上書きする。
+  `echo $AVATAR_OUT` が `out/<name>` を出すことを確かめる。別の出力先で動かすコマンドには、下でその都度 `AVATAR_OUT=…` を付けてある
+- `rows` は上下の段を作るスクリプト。`rows --help` に全部の使い方が出る
+- `sheet <入力の絵> <プロンプト> <名前> <出力先>` は、格子のシートを画像モデルに描かせる。出力は `<出力先>/<日時>-<名前>.jpg` で、コマンドの最後にパスが出る
+- `.env` に `OPENROUTER_API_KEY` が入っていること。手順 1、3、5 で使う
+- `~/.cache/huggingface/token` があること (HF にログイン済み)。手順 2、4-2、5-5、6-1 で使う。無ければ `uvx --from huggingface_hub hf auth login` でログインする
+- `eyes_sam.py` は初回に SAM 2 のモデル (`facebook/sam2.1-hiera-large`、約 900MB) を HF から落とす
 - 静的サーバを `experiments/` で動かしておく。`curl -sI http://localhost:8124/007-face-driven-avatar/` が `200` を返せば動いている。
   返さなければ、別の端末で次を実行する。リポジトリのルートでは立てない (`.env` が読める URL になる)
 
 ```bash
 cd experiments && python3 -m http.server 8124
 ```
-
-- build スクリプトの出力先は環境変数 `AVATAR_OUT` で決まる (007 のディレクトリからの相対パス)。手順 4〜7 では必ず `AVATAR_OUT` を付ける。
-  付け忘れると既定の `out/` (今の束) を上書きする。手順 7 では束ごとに `out/<name>-dist`、`out/<name>-shared` と変わる
 
 ## 手順 1: 参照画像を作る
 
@@ -216,12 +257,14 @@ ffprobe -v error -select_streams v -count_frames -show_entries stream=width,heig
 確認 2: `<orbit-ng>` を再生し、全フレームで眼鏡 (枠とつる) が消えていて、瞳・髪・服が元の動画と同じであること。
 眼鏡が残るフレームや、瞳が描き変わったフレームがあれば 4 をもう一度実行する。2 回続けて満たさなければ止める。
 
-## 手順 4: 束を作る
+## 手順 4: 回転動画を部品に分け、絵が前提を満たすか確かめる
+
+ここまでの絵で瞳・口・眼鏡を取り出せるかを、上下の段に費用をかける前に確かめる。
 
 ### 4-1. フレームを展開し、瞳と口の位置のヒントを確かめる
 
 ```bash
-AVATAR_OUT=out/<name> uv run experiments/007-face-driven-avatar/build/sources.py --orbit <orbit> --orbit-ng <orbit-ng>
+uv run $A/build/sources.py --orbit <orbit> --orbit-ng <orbit-ng>
 ```
 
 出力の最後の 2 行が `orbit-left: 17 frames, keys [...] (17)` と `orbit-right: 17 frames, keys [...] (17)` であること。
@@ -241,12 +284,12 @@ im.save('experiments/007-face-driven-avatar/out/<name>/hints.png')"
 `out/<name>/hints.png` を開いて見る。
 
 - 瞳の 2 つの十字がそれぞれ画面左と画面右の瞳 (虹彩) の内側にあり、口の十字が口の線の上か、そのすぐ近く (瞳の半径ぶん以内) にあれば、
-  4-2 へ。`<hints>` は無し
+  4-2 へ
 - そうでなければ、`0000.png` で瞳の中心と口の中心の座標 (x, y) を測り、4-1 の `sources.py` に次のように付けて実行し直す。
-  付けた 2 つの引数が `<hints>`。その後、上のコマンドの座標も同じ値に変えて `hints.png` を作り直し、もう一度見る
+  その後、上のコマンドの座標も同じ値に変えて `hints.png` を作り直し、もう一度見る
 
   ```bash
-  AVATAR_OUT=out/<name> uv run experiments/007-face-driven-avatar/build/sources.py --orbit <orbit> --orbit-ng <orbit-ng> \
+  uv run $A/build/sources.py --orbit <orbit> --orbit-ng <orbit-ng> \
     --eyes "<左の瞳のx>,<y>;<右の瞳のx>,<y>" --mouth "<口のx>,<y>"
   ```
 
@@ -255,7 +298,7 @@ im.save('experiments/007-face-driven-avatar/out/<name>/hints.png')"
 SAM 2 で瞳 (虹彩) のマスクを作り、回転動画の各フレームへ追う。4-3 の `layers.py` は、このマスクがあれば瞳にそれを使う。
 
 ```bash
-AVATAR_OUT=out/<name> uv run experiments/007-face-driven-avatar/build/eyes_sam.py
+uv run $A/build/eyes_sam.py
 ```
 
 出力に次の行があること。
@@ -273,8 +316,8 @@ AVATAR_OUT=out/<name> uv run experiments/007-face-driven-avatar/build/eyes_sam.p
 ### 4-3. 層に分ける
 
 ```bash
-AVATAR_OUT=out/<name> uv run experiments/007-face-driven-avatar/build/layers.py
-AVATAR_OUT=out/<name> uv run experiments/007-face-driven-avatar/build/sheet.py
+uv run $A/build/layers.py
+uv run $A/build/sheet.py
 ```
 
 `layers.py` の出力の 1 行目が `瞳: eye-masks.npz を使う` であること。続けて 1 フレームごとに 1 行出す。
@@ -284,7 +327,7 @@ AVATAR_OUT=out/<name> uv run experiments/007-face-driven-avatar/build/sheet.py
 - `mouth=o` であること
 - 眼鏡ありの絵のときは `glasses=` の数が 0 より大きいこと。眼鏡なしの絵のときは `glasses=` が無いか 0 であること
 - 最後の行 `keys N, debris px total M, keys with debris K, ...` を記録する (消した跡の汚れ。yokko は上下のキーを含む 43 キーで K=4、クジラは 33 キーで K=7)。
-  K が N の 1/4 を超えたら、`debris=` の大きい行の `out/<name>/layers/<id>/debris.png` (汚れの画素) と `base.jpg` を README の「残っている問題」に記録して先へ進む。止めない
+  K が N の 1/4 を超えたら、`debris=` の大きい行の `out/<name>/layers/<id>/debris.png` (汚れの画素) と `base.jpg` を README の「残っている問題」に記録して先へ進む
 
 `out/<name>/sheet-layers.jpg` を開く。各行は左から「元 / 土台 / 土台+瞳+眼鏡 / 土台+眼鏡 / 眼鏡だけ」。
 
@@ -295,318 +338,404 @@ AVATAR_OUT=out/<name> uv run experiments/007-face-driven-avatar/build/sheet.py
 満たさない行があれば、4-1 のヒントを見直して 4-1 から実行し直す。ヒントが合っているのに満たさなければ止める
 (絵が前提を外れている。原因の当たりは [004](../004-orbit-eye-part/README.md) と [006](../006-ai-part-removal/README.md) の README にある)。
 
-### 4-4. 束にまとめる
+## 手順 5: 上下の段を作る
+
+上下の段を作らないときは、この手順を飛ばして手順 6 へ。
+
+### 5-1. キャラの設定ファイルを書く
+
+`$A/characters/<name>.json` がすでにあれば、5-2 へ。無ければ、キャラの種類で分かれる。
+
+- **yokko の着せ替え**: `characters/yokko.json` を写し、`looks` と `body` の文を `<change>` に合わせて直す。眼鏡を外した版なら、
+  `glasses` を `false` にし、`looks` と `sides` の `right` の文から眼鏡 (`glasses`、`temple`) の記述を消す
+
+  ```bash
+  cp $A/characters/yokko.json $A/characters/$N.json
+  ```
+
+- **別のキャラ**: 次の形で新しく書く。値は `<ref>` と `<orbit>` を見て英語で書く。`ear` と `neck` は yokko の絵の位置に合わせた直しなので書かない
+
+  ```json
+  {
+   "subject": "girl",
+   "looks": "wavy light blue hair and bangs, the same maid headdress, the same blue gradient eyes, the same small smile",
+   "eyes": "large irises with a blue gradient and white highlights",
+   "paint": "soft gradient colors and shading",
+   "body": "the shoulders and maid outfit collar",
+   "glasses": false,
+   "sides": {"left": [], "right": []},
+   "inner": {}
+  }
+  ```
+
+  | 項目 | 書くこと |
+  | --- | --- |
+  | `subject` | キャラを指す名詞 |
+  | `looks` | 髪の色と形、飾り、目、口。同じに保ちたい見た目を全部。眼鏡があれば眼鏡も |
+  | `eyes` | 瞳の描き方 |
+  | `paint` | 塗り方。影の無い塗りなら `flat colors`、グラデーションや影があれば `soft gradient colors and shading` |
+  | `body` | 絵の下に見えている体と服 |
+  | `glasses` | `<ref>` に眼鏡が描かれていれば `true` |
+  | `sides` | 空のままにする。5-4 で、直らない所があったときに足す |
+  | `inner` | 空のままにする。5-5 で、使う範囲を変えるときに足す |
+
+確認: 次がエラーなく 3 つのパスを出すこと。
 
 ```bash
-AVATAR_OUT=out/<name> uv run experiments/007-face-driven-avatar/build/bundle.py --max-yaw 60 --measure-yaw
+rows prompt grid; rows prompt bridge up; rows prompt bridge down
 ```
 
-`--measure-yaw` は、フレームの番号から決めた向きではなく、絵から測った向きでキーを選ぶ (回転の速さが一定でない動画でも、
-キーがほぼ 5° おきに並ぶ)。出力の最後が `<N> keys, <N-1> simplices -> .../out/<name>/bundle` であること。`<N>` を記録する
-(yokko は 25、クジラは 21)。
+### 5-2. 正面の上下の絵を作る
 
-中身を数える。
+中段に回転動画の 5 フレームを入れた 5x5 のシートを作り、上下の段を描かせる。使うのは中央の列 (正面) だけ。
 
 ```bash
-jq '{keys: (.keys|length), yaw: ([.keys[].pose[0]]|[min,max]), ponytail: ([.keys[]|select(.ponytail)]|length), glasses: ([.keys[]|select(.glasses)]|length), mouth: ([.keys[]|select(.mouth)]|length)}' experiments/007-face-driven-avatar/out/<name>/bundle/manifest.json
+rows canvas
+sheet $O/rows/front/canvas.png $O/rows/prompts/grid.txt grid $O/rows/front/gen
+```
+
+眼鏡ありの絵なら、描かせたシートの眼鏡を消す。
+
+```bash
+rows prompt noglasses grid
+sheet <grid の出力> $O/rows/prompts/noglasses-grid.txt grid-ng $O/rows/front/gen
+```
+
+切り出す。眼鏡なしの絵では `--ng` を付けない。
+
+```bash
+rows fronts --sheet <grid の出力> --ng <grid-ng の出力>
+```
+
+`out/<name>/rows/front/review.jpg` (左から +20°、+10°、0°、-10°、-20°) を開き、次をすべて満たすこと。
+
+1. `中段のずれ` の行に `<- 見る` が付いていない
+2. 5 つとも顔が左右を向いていない。鼻と口の中心が、顔の輪郭の中央にある
+3. 左へ行くほど上を向いている。目と口の高さが +20° で一番高く、-20° で一番低い
+4. 目・髪型・服が中央の絵と同じ
+5. 眼鏡ありの絵なら、`rows/front/ng/` の 4 枚で眼鏡だけが消えている
+
+満たさなければ、1〜4 は `sheet` の 1 つめから、5 は眼鏡を消す所からやり直す。3 回続けて満たさなければ止める。
+
+### 5-3. 正面で上下を向く動画を作る
+
+5-2 の絵を 10° ずつつなぐ動画を 4 本作る。瞳・口・線を、正面から上下の絵へ追うために使う。
+
+```bash
+rows videos front
+```
+
+`$O/rows/front/` に `*-bridge-p+00-p+10.mp4`、`*-bridge-p+10-p+20.mp4`、`*-bridge-p+00-p-10.mp4`、`*-bridge-p-10-p-20.mp4` ができる。
+各動画を再生し、瞬きせず、顔が左右に回らずに、最初の絵から最後の絵まで動くこと。
+満たさない動画は `rows videos front --only p+00-p+10 --seed 2` のように、名前と前と違う種を付けて作り直す。1 本につき 3 回続けて満たさなければ止める。
+
+### 5-4. 段の左右の絵を描かせる
+
+5-4 と 5-5 は、まず `p+10` と `p-10` で行い、両方終わってから `p+20` と `p-20` で行う (20° の段は 10° の段のできた絵を見本にする)。
+以下の `R` にその段の名前を入れ、段ごとに実行する。
+
+```bash
+R=p+10
+rows design $R
+rows prompt tilt $R
+sheet $O/rows/$R/design.png $O/rows/prompts/tilt-$R.txt design $O/rows/$R/gen
+rows cells $R --sheet <design の出力>
+```
+
+`design.png` は 4x4 の設定画で、1・3 行めが見本の段、2・4 行めがこの段 (正面だけ入っている)。描かせたシートから、
+±30° と ±45° の絵を `rows/<段>/cells/` に切り出す (±60° は角度の並びを読ませるために描かせるだけで、使わない)。
+
+`out/<name>/rows/<段>/review-cells.jpg` を開く。各列は上から「見本の段 / 描いた絵 / 違いの印」で、
+赤が見本に無い線、青が見本から消えた線、橙が色の違い。次をすべて満たすこと。
+
+1. `そのまま残すマスのずれ` の行に `<- 見る` が付いていない
+2. `<- 見る` の付いた角度で、印の所の線や色が見本と本当に違っていない。線が傾きで動いただけなら満たしたとみなす
+3. 耳の形、耳に髪がかかる範囲、髪の先が終わる位置、耳の前のあごの線の有無が、すぐ上の見本と同じ (この違いは検査に出ないことがある)
+4. 左右の向きが見本と同じで、上下の傾きが正面の絵 (`rows/front/orig/<段>.png`) と同じくらいついている
+
+1 を満たさなければ、`sheet` からやり直す。2〜4 を満たさない角度があれば、その角度だけを描き直す (例は ±45° のうち左と、右の 30°)。
+
+```bash
+rows redo $R --yaw -45 30
+sheet $O/rows/$R/redo.png $O/rows/prompts/tilt-$R.txt redo $O/rows/$R/gen
+rows cells $R --sheet <redo の出力> --yaw -45 30
+```
+
+同じ角度が 2 回続けて同じ理由で外れたら、見本の形を文で足してから描き直す。設定ファイルの `sides` の `left` (左向き、シートの 2 行め) か
+`right` (右向き、4 行め) に、見本の絵の形を英語で 1 文書き、`rows prompt tilt $R` を実行し直す。書き方の例は `characters/yokko.json` にある。
+1 つの段で描き直しが 5 回を超えたら止める。
+
+**止めるモードのとき**: 2 つの段の `review-cells.jpg` がどちらも上を満たしたら、依頼した人に 2 枚を見せ、描き直す絵があるかを聞いて返事を待つ。
+`p+10` と `p-10` のときは `rows/front/review.jpg` も見せる。
+
+- 「よい」: 5-5 へ
+- 描き直す段と角度を指された: 上の `redo` のコマンドでその角度だけを描き直し、もう一度見せる。理由も言われたら `sides` に足す
+- 正面の絵を指された: 5-2 の `sheet` からやり直す (5-3 と、この段の 5-4 もやり直しになる)
+
+### 5-5. 段の回転動画を作り、高さをそろえる
+
+正面・±30°・±45° の絵から、回転動画を 1 段につき 5 本作る。
+
+```bash
+rows videos $R
+```
+
+できている動画は飛ばすので、ZeroGPU の割り当てを使い切ったというエラーで止まったら、エラーに出る待ち時間の後に同じコマンドを実行する。
+最後に `できなかった動画:` の行が出ずに終わること。
+
+使うフレームを取り出す。
+
+```bash
+rows frames $R
+```
+
+`out/<name>/rows/<段>/sheet-front.png` (3x3) と `sheet-side.png` (5x5) を開き、回る向きを確かめる。
+
+- `sheet-front.png`: 2〜5 マスめが画面の左を、6〜9 マスめが右を、だんだん大きく向いている
+- `sheet-side.png`: 1〜9 マスめが画面の左を向いてだんだん真横へ、10〜14 マスめが左 10° から 30° へ、15〜21 マスめが右を向いてだんだん真横へ、22〜25 マスめが右 15° から 30° へ並んでいる
+
+逆へ回る動画があれば、そのファイルを手順 2 の逆再生のコマンドで置き換え、`rows frames $R` を実行し直す。
+
+眼鏡ありの絵なら、2 枚の眼鏡を消して切る。眼鏡なしの絵なら、この 5 行は飛ばす。
+
+```bash
+rows prompt noglasses front
+rows prompt noglasses side
+sheet $O/rows/$R/sheet-front.png $O/rows/prompts/noglasses-front.txt ng-front $O/rows/$R/gen
+sheet $O/rows/$R/sheet-side.png $O/rows/prompts/noglasses-side.txt ng-side $O/rows/$R/gen
+rows ng $R --front <ng-front の出力> --side <ng-side の出力>
+```
+
+確認: `rows ng` の出力に `<- 見る` が付いた行が無く、描かせた 2 枚のどのマスにも眼鏡 (枠とつる) が残っていないこと。
+満たさないシートは `sheet` で描き直す。同じシートが 3 回続けて満たさなければ止める。
+
+目と口の高さを測り、正面の動画に合わせる (1 段 15 分ほど)。
+
+```bash
+rows sources --measure $R
+AVATAR_OUT=out/$N/rows/$R/measure uv run $A/build/eyes_sam.py
+AVATAR_OUT=out/$N/rows/$R/measure uv run $A/build/layers.py
+rows fit $R
+```
+
+`rows fit` は動画ごとに、縦に動かした量 (`頭・目・口・あごの移動`) を出し、`rows/<段>/review-frames.jpg` を書く。
+`目か口を測れたフレームが無い` で止まったら、その動画を下の「動画の作り直し」で作り直す。
+
+`review-frames.jpg` を開く。見方は `review-cells.jpg` と同じで、使うフレームが yaw の順に並ぶ。見出しの最後が動画の名前。次を満たすこと。
+
+1. `<- 見る` の付いたフレームで、印の所の線や色が見本と本当に違っていない
+2. 隣のフレームと、耳の形・髪の先・あごの線がつながっている
+3. 首と体に、隣のフレームに無い物が増えていない (検査はあごより下を見ない)。線どうしの細いすき間が黒くつぶれるだけなら満たしたとみなす
+
+満たさないフレームがあれば、次の順に直す。
+
+1. **使う範囲を変える**: 満たさないのが `front` か `left-in` / `right-in` の、正面に近い側のフレームだけのとき。設定ファイルの `inner` に、
+   その段と側の `[正面の動画を使う最後の角度, 横の動画を使う最初の角度]` を書く (書かなければ `[15, 20]`)。
+   1 つめは `front` の満たしているフレームのうち一番外の角度、2 つめは `left-in` / `right-in` の満たしているフレームのうち一番内の角度
+   (1 つめより大きく、30 以下)。例: `"inner": {"p-20": {"left": [15, 25]}}`。書いたら `rows fit $R` を実行し直す
+2. **動画の作り直し**: 1 で直らないとき。その動画だけを前と違う種で作り、`rows frames $R` からやり直す
+
+   ```bash
+   rows videos $R --only left --seed 2
+   ```
+
+動画の作り直しは 1 つの段につき 2 回まで。それでも残るフレームは、段と角度と違う所を README の「残っている問題」に記録して先へ進む。
+
+**止めるモードのとき**: 2 つの段の `review-frames.jpg` を依頼した人に見せ、作り直す所があるかを聞いて返事を待つ。
+
+- 「よい」: 次の段 (`p+20` と `p-20`) の 5-4 へ。4 段とも終わっていれば 5-6 へ
+- 段と角度を指された: 上の 1、2 の順で直し、もう一度見せる
+
+### 5-6. 5 段をまとめる
+
+```bash
+rows sources
+```
+
+出力に `pitch -20`、`-10`、`+0`、`+10`、`+20` の 5 行が出て、`+0` は 33 枚、`inner` を書いていない段は 29 枚であること。
+`inner` を書いた段は、書いた範囲の分だけ 29 枚から増減する (例: `"left": [15, 25]` なら 20° が抜けて 1 枚減る)。
+
+## 手順 6: 束を作る
+
+### 6-1. 部品に分ける
+
+```bash
+uv run $A/build/eyes_sam.py
+uv run $A/build/layers.py
+uv run $A/build/sheet.py
+AVATAR_OUT=$O uv run $D/outline.py
+```
+
+`outline.py` は奥の瞳が顔の輪郭に触れているキーの、瞳を消した跡を直す。土台の絵を書き換えるので、`layers.py` を実行するたびにその後で 1 回だけ実行する。
+`outline.py` の `AVATAR_OUT` だけは、リポジトリのルートからのパス。
+
+確認は手順 4-2 (`eye-masks.jpg` の段は、クリップの数だけ増える) と 4-3 (`sheet-layers.jpg`) の項目と同じ。
+上下の段を作ったときは、続けて高さのずれを出す。
+
+```bash
+rows heights
+```
+
+`6px を超えるキー <数> 枚` が 0 枚ならそのまま進む。1 枚以上なら、並んだキーの段と動画を見る。
+
+- 同じ段・同じ動画 (`rows-<段>/<動画>-…`) のキーが 3 枚以上ある: その動画だけ高さが外れている。その段の 5-5 の「目と口の高さを測り」からやり直す。
+  やり直しても同じなら、記録して先へ進む
+- それ以外: 1 枚ずつの測り間違いなので、そのまま進む
+
+### 6-2. 束にまとめる
+
+```bash
+uv run $A/build/bundle.py --max-yaw 60 --measure-yaw
+```
+
+`--measure-yaw` は、絵から測った向きでキーを選ぶ (回転の速さが一定でない動画でも、キーがほぼ 5° おきに並ぶ)。
+出力の最後が `<N> keys, <単体の数> simplices -> …/out/<name>/bundle` であること。`<N>` を記録する
+(上下の段を作った yokko は 124〜125、左右だけなら 21〜25)。
+
+```bash
+jq '{keys: (.keys|length), yaw: ([.keys[].pose[0]]|[min,max]), pitch: ([.keys[].pose[1]]|unique), ponytail: ([.keys[]|select(.ponytail)]|length), glasses: ([.keys[]|select(.glasses)]|length), mouth: ([.keys[]|select(.mouth)]|length)}' $O/bundle/manifest.json
 ```
 
 - `keys` と `mouth` が `<N>`
 - `yaw` の最小が -45 以下、最大が 45 以上
+- `pitch` が、上下の段を作ったときは `[-20,-10,0,10,20]`、作らないときは `[0]`
 - `glasses` が、眼鏡ありの絵なら `<N>`、眼鏡なしの絵なら 0
 - `ponytail`: yokko の着せ替えで髪の色を変えていなければ `<N>`。0 なら止める。別のキャラや髪の色を変えた絵では見ない
 
-続けて、表情で動かす眉を測って土台から消す。`bundle.py` を実行し直したら、これも毎回実行し直す。
+### 6-3. 1 つのメッシュでつなぐ (125 キーで 11〜18 分)
+
+密なメッシュの束 `out/<name>-dist` を作り、眉を土台から取り出してから、全キーで 1 つのメッシュを共有する束 `out/<name>-shared` を作る。
 
 ```bash
-AVATAR_OUT=out/<name> uv run experiments/007-face-driven-avatar/build/brows.py --sheet
+uv run experiments/009-dense-flow/build/densify.py --bundle $O/bundle --out $O-dist/bundle --signal dist
+AVATAR_OUT=out/$N-dist uv run $A/build/brows.py --sheet
+uv run experiments/009-dense-flow/build/shared.py --bundle $O-dist/bundle --out $O-shared/bundle --near 13
 ```
 
-出力の 1 行目で分かれる。
+- `densify.py` の最後の 2 行が `folded …, line offset …px, >3px …%` と `-> …/out/<name>-dist/bundle` であること
+- `brows.py` の出力の 1 行めで分かれる
+  - `眉 <本数> 本 / キー <キーの数>`: 眉を見つけて消した。続く `見つからない:` の行は前髪に隠れた眉なので、そのまま進む。
+    `out/<name>-dist/sheet-brows.jpg` で、左の赤く塗った所が眉であり、右の絵で眉が消えていることを確かめる。
+    眉でない所 (前髪の線、眼鏡の枠) が赤ければ、表情で線が動いて見えるだけなので、README の「残っている問題」に記録して進む
+  - `眉が見つかったのは目 … のうち …% (< 50%)。眉が見えない絵として、眉の層は作らない`: 表情で眉が動かないだけで、ほかは動く。そのまま進む
+- `shared.py` の最後の 2 行が `<P> points, <T> tris, folded <F>, line offset <X>px, >3px <Y>% (…s)` と `-> …/out/<name>-shared/bundle` であること。
+  F、X、Y を記録する。F は「どれかのキーで裏返る三角形」の数で、横を大きく向いたキーで奥に隠れる髪に出る。ここでは止めない
 
-- `眉 <本数> 本 / キー <キーの数>`: 眉を見つけて消した。続く `見つからない:` の行は前髪に隠れた眉なので、そのまま進む。
-  `out/<name>/sheet-brows.jpg` で、左の赤く塗った所が眉であり、右の絵で眉が消えていることを確かめる。
-  眉でない所 (前髪の線、眼鏡の枠) が赤ければ、表情で線が動いて見えるだけで束はそのまま使える
-- `眉が見つかったのは目 … のうち …% (< 50%)。眉が見えない絵として、眉の層は作らない`: 眉が前髪に隠れた絵。表情で眉が動かないだけで、ほかは動く。そのまま進む
+### 6-4. 眼鏡の枠を値から描く (眼鏡ありの絵だけ)
 
-## 手順 5: ビューアで確かめる
+眼鏡なしの絵ではこの手順を飛ばす。`<final>` は `<name>-shared`。
 
 ```bash
-AVATAR_OUT=out/<name> uv run experiments/007-face-driven-avatar/build/capture.py --set all
+uv run $D/glasses.py --bundle $O-shared/bundle --sources $O/sources.json --out $O/glasses.json
+uv run $D/bake.py --bundle $O-shared/bundle --values $O/glasses.json --out ../007-face-driven-avatar/out/$N-rims --rims
 ```
 
-`out/<name>/sheet-viewer-*.jpg` ができる。開いて次を確かめる。
+`<final>` は `<name>-rims`。`out/<name>/glasses.jpg` (キーごとの絵に、当てはめた枠を赤で重ねた一覧) を開き、どのキーでも赤い線が枠の上にあること。
+外れたキーがあれば、その段と角度を README の「残っている問題」に記録して進む。
+
+`bake.py` は、出力先に `bundle/` があると `がもうある` と出して止まる。作り直すときは、先に古い方の名前を変える。
+
+```bash
+mv $O-rims $O-rims-old-$(date +%Y%m%d-%H%M%S)
+```
+
+## 手順 7: ビューアと数で確かめる
+
+`F` に `<final>` を入れる。端末を開き直したら、これも実行し直す。
+
+```bash
+F=<final>
+jq -c .shared_mesh $A/out/$F/bundle/manifest.json
+```
+
+出力が `{"root":…,"step":6,"refine":6}` であること。
+
+### 7-1. 一覧を撮る
+
+```bash
+AVATAR_OUT=out/$F uv run $A/build/capture.py --set all
+```
+
+`out/<final>/sheet-viewer-*.jpg` を開いて確かめる。
 
 - basic: 9 コマすべてにキャラが出ていて、左右の向き・口の開き・閉じ目・ウインクが見出しのとおりになっている。
   口や輪郭が二重になっていない。閉じた目の下に、瞳の色や灰色のまだらが残っていない
 - tilt: 「眼鏡なし」のコマで眼鏡が消えている (眼鏡なしの絵ならどのコマにも眼鏡が無い)
-- expr: 列の見出し (neutral, smile, angry, jito, sad, kira) のとおりに目と口が変わっている。kira は瞳の中に白い星と丸が見える。眉が二重に見えるコマや、眉が動かないコマがあっても、表情の値が絵に合っていないだけなので止めない
+- expr: 列の見出し (neutral, smile, angry, jito, sad, kira) のとおりに目と口が変わっている。kira は瞳の中に白い星と丸が見える。
+  眉が二重に見えるコマや、眉が動かないコマがあっても、表情の値が絵に合っていないだけなので満たしたとみなす
+- pitch (上下の段を作ったときだけ): 1 段めの 3 コマが上向き、3 段めの 3 コマが下向きで、顔が二重に透けていない
 
 満たさなければ、どのコマが違うかを記録して止める。
 
-最後に、ブラウザで次を開く。
-
-```text
-http://localhost:8124/007-face-driven-avatar/?bundle=out/<name>/bundle/manifest.json
-```
-
-右側の情報欄に「キー `<N>` 枚 (yaw …)」と出て、キャラが首を振っていれば手順 7 へ (上下のキーも作るなら手順 6 へ)。
-
-## 手順 6 (上下のキーを作るときだけ): 上・下を向く動画からキーを足す
-
-回転動画の 5 つのフレーム (yaw 0, ±15, ±30°) を先頭に固定し、上を向く動画と下を向く動画を 1 本ずつ、計 10 本作る。
-各動画の 72 番のフレーム (3 秒目) が pitch ±20° のキーになる。
-
-| 回転動画のフレーム | 0 | 3 | 6 | 66 | 69 |
-| --- | --- | --- | --- | --- | --- |
-| yaw (`--tilt` の 2 つめの値) | 0 | -15 | -30 | 30 | 15 |
-
-6-1 で設定するシェル変数 `D` と `O` を 6-6 まで使う (端末を開き直したら 6-1 の 1 行目を実行し直す)。`<NN>` は上の表のフレーム番号の 2 桁 (00, 03, 06, 66, 69)、`<dir>` は `up` か `down`。
-
-### 6-1. 先頭の画像とプロンプトを用意する
+### 7-2. ちらつきと滑らかさを測る (束ごとに 10〜20 分)
 
 ```bash
-D=experiments/007-face-driven-avatar; O=$D/out/<name>
-mkdir -p $O/src $O/prompts $O/videos/trim $O/videos/ng
-for n in 00 03 06 66 69; do cp $O/frames/orbit/00$n.png $O/src/f$n.png; done
-for f in tilt-up-keep tilt-down tilt-up-fl; do sed 's/thin black glasses and a pink shirt/<looks>/' $D/prompts/$f.txt > $O/prompts/$f.txt; done
-```
-
-確認: `rg -n 'girl with brown hair' $O/prompts/` が 3 行出て、どの行も `pink shirt` ではなく `<looks>` の文になっていること。
-
-### 6-2. 動画を作る (1 本 $0.40、1 分ほど)
-
-10 本それぞれについて実行する。`up` のときは `<prompt>` を `tilt-up-keep`、`down` のときは `tilt-down` にする。
-
-```bash
-uv run tools/gen_video.py -m minimax/hailuo-3-max --resolution 768p --duration 5 --no-audio \
-  --first-frame $O/src/f<NN>.png --prompt-file $O/prompts/<prompt>.txt --name <name>-tilt-<dir>-f<NN> -o $O/videos
-```
-
-出力は `$O/videos/<日時>-<name>-tilt-<dir>-f<NN>.mp4`。各動画を再生し、3 秒目の時点で次をすべて満たすこと。
-
-1. 上 (または下) を向いている。あごの下が見える (下なら頭頂が見える)
-2. 左右の向きが先頭の画像と同じ。鼻と眼鏡の中央 (眼鏡なしなら両目の中央) の横の位置が、先頭からほぼ動いていない
-3. 目の描き方が先頭の画像と同じ (黒い楕円の瞳。白目やまつげが無い)
-4. 体・肩が動いていない
-
-- すべて満たす: 6-3 へ
-- 2 を満たさない: 同じコマンドをもう一度実行する。2 回続けて満たさず、それが `up` の `f00` なら下の「正面の上向きの作り直し」へ。ほかの動画ならその 1 本は使わない (6-6 の `--tilt` から外す)
-- 3 だけを満たさない: そのまま 6-3 へ進み、6-5 で直す
-- 1 か 4 を満たさない: もう一度実行する。2 回続けて満たさなければ、その 1 本は使わない
-
-正面の上向きの作り直し (`up` の `f00` だけ、約 $0.71): 上を向いた正面の静止画を作り、先頭 + 末尾の画像として渡す。
-`hailuo-3-max` は先頭と末尾の両方を渡すと断られるので `minimax/hailuo-3` を使う。
-
-```bash
-uv run tools/gen_image.py -m google/gemini-nano-banana-2.1 -i $O/src/f00.png --prompt-file $D/prompts/up-front-last.txt \
-  --aspect-ratio 1:1 --name <name>-up-front-last -o $O/images
-uv run --with pillow python -c "from PIL import Image; import sys; Image.open(sys.argv[1]).convert('RGB').resize((768,768), Image.LANCZOS).save(sys.argv[2])" <出力の画像> $O/src/up-front-last.png
-uv run tools/gen_video.py -m minimax/hailuo-3 --resolution 2K --duration 5 --no-audio \
-  --first-frame $O/src/f00.png --last-frame $O/src/up-front-last.png --prompt-file $O/prompts/tilt-up-fl.txt --name <name>-tilt-up-f00 -o $O/videos
-```
-
-`up-front-last.png` が正面を向いていない (左右非対称) なら 1 つめのコマンドからやり直す。できた動画を上の 1〜4 で確かめ、2 を満たさなければ止める。
-
-### 6-3. 80 フレームに切り詰める
-
-FLUX Video Edit は 81 フレームまでしか返さないので、入力を先頭 80 フレームにそろえる (2K の動画も 768 に縮める)。
-
-```bash
-ffmpeg -v error -y -i <6-2 の動画> -frames:v 80 -an -vf scale=768:768:flags=lanczos -c:v libx264 -crf 14 -pix_fmt yuv420p $O/videos/trim/<name>-tilt-<dir>-f<NN>.mp4
-```
-
-確認: 手順 2 の確認 1 の `ffprobe` を各ファイルに実行し、`768,768,80` であること。
-
-### 6-4. 眼鏡を消す
-
-- 眼鏡なしの絵: 何もしない。6-6 の眼鏡なしの動画には trim の動画と同じパスを渡す
-- 眼鏡ありの絵: 手順 3 の 2〜4 と同じことを、trim の各動画に行う。公開先は `gs://pokutuna-public/moemoe-avatar2d/<name>-tilt-<dir>-f<NN>.mp4`、
-  `gen_video.py` の `--name` は `<name>-tilt-<dir>-f<NN>-ng`、`-o $O/videos/ng` を付ける (1 本 $0.12)。
-  **公開バケットに置いた動画は誰でも読める URL になる**
-
-確認: 出力の各動画で、`ffprobe` のフレーム数が 73 以上で、眼鏡が消えていて、瞳・髪・服が元と同じであること。
-満たさなければその 1 本だけ作り直す。2 回続けて満たさなければ、その向きの動画は使わない (6-6 の `--tilt` から外す)。
-
-### 6-5. 目の描き方が変わった動画を直す (6-2 で 3 だけを満たさなかった動画があるときだけ)
-
-72 番のフレームだけを、画像編集で元の目の描き方に直して差し替える。0〜71 番はそのまま使う。動画 1 本につき次を実行する (約 $0.06 × 2)。
-
-```bash
-F=$O/fix/<dir>-f<NN>; mkdir -p $F/o $F/n
-ffmpeg -v error -i $O/videos/trim/<name>-tilt-<dir>-f<NN>.mp4 -start_number 0 $F/o/%04d.png
-ffmpeg -v error -i <6-4 の眼鏡なしの動画> -start_number 0 $F/n/%04d.png
-uv run tools/gen_image.py -m google/gemini-nano-banana-2.1 -i $F/o/0072.png -i $O/src/f<NN>.png \
-  --prompt-file $D/prompts/upfront-eyes.txt --aspect-ratio 1:1 --name <name>-eyes-<dir>-f<NN> -o $O/images
-```
-
-出力の画像を開き、目が黒い楕円 (白目・まつげなし) になっていて、顔の向き・位置・眼鏡がほかは変わっていないこと。
-変わっていたら gen_image をもう一度実行する。3 回続けて満たさなければ、その動画は使わない。
-
-満たしたら 768 に縮めて 72 番と差し替える。
-
-```bash
-uv run --with pillow python -c "from PIL import Image; import sys; Image.open(sys.argv[1]).convert('RGB').resize((768,768), Image.LANCZOS).save(sys.argv[2])" <出力の画像> $F/o/0072.png
-```
-
-眼鏡なしの 72 番を作る。
-
-- 眼鏡なしの絵: `cp $F/o/0072.png $F/n/0072.png`
-- 眼鏡ありの絵: 次を実行し、眼鏡だけが消えて、まつげが足されていないことを確かめてから、上と同じ縮小のコマンドで `$F/n/0072.png` に保存する
-
-  ```bash
-  uv run tools/gen_image.py -m google/gemini-nano-banana-2.1 -i $F/o/0072.png \
-    --prompt-file $D/prompts/remove-glasses-still.txt --aspect-ratio 1:1 --name <name>-eyes-<dir>-f<NN>-ng -o $O/images
-  ```
-
-73 フレームの動画にまとめる。6-6 ではこの 2 本を trim と ng の動画の代わりに渡す。
-
-```bash
-ffmpeg -v error -y -framerate 24 -i $F/o/%04d.png -frames:v 73 -c:v libx264 -crf 14 -pix_fmt yuv420p $F/fixed.mp4
-ffmpeg -v error -y -framerate 24 -i $F/n/%04d.png -frames:v 73 -c:v libx264 -crf 14 -pix_fmt yuv420p $F/fixed-ng.mp4
-```
-
-### 6-6. 束を作り直す
-
-手順 4-1 の `sources.py` のコマンドに、使う動画ごとに `--tilt <dir>,<yaw>,<動画>,<眼鏡なしの動画>` を足して実行する。
-`<yaw>` は 6 の表の値。例 (正面の上向き):
-
-```bash
-AVATAR_OUT=out/<name> uv run $D/build/sources.py --orbit <orbit> --orbit-ng <orbit-ng> \
-  --tilt up,0,$O/videos/trim/<name>-tilt-up-f00.mp4,$O/videos/ng/<日時>-<name>-tilt-up-f00-ng.mp4 \
-  --tilt down,0,... (残りの本数ぶん)
-```
-
-4-1 で `--eyes` `--mouth` を付けたなら、ここでも同じ値を付ける。
-
-確認: `jq -c '[.clips[].name]' $O/sources.json` に、`orbit-left`, `orbit-right` と、渡した本数ぶんの `tilt-up+0` のような名前が出ること。
-
-続けて 4-2 の `eyes_sam.py`、4-3 の `layers.py` と `sheet.py`、4-4 の `bundle.py` と `brows.py`、手順 5 の `capture.py` をそのまま実行する。
-`eyes_sam.py` は足したクリップにも瞳のマスクを作る (出力に `tilt-up+0: … hidden eyes …` のような行が増える。10 本で 15 分ほど)。
-
-- `bundle.py` の出力の最後が `<4-4 の <N> + 使った動画の本数> keys` であること (yokko で 10 本すべてなら `35 keys, 56 simplices`)。
-  この後は、完了の条件と手順 7 の `<N>` をこの数に読み替える
-- `out/<name>/sheet-viewer-pitch.jpg` を開く。1 段目の 3 コマが上向き、3 段目の 3 コマが下向きで、顔が二重に透けていないこと。
-  「範囲外」と書いたコマ (|yaw| > 30 で上下を付けたもの) は二重に透けてもよい (キーが無い範囲)
-- 二重に透けるコマがあれば記録する。それ以上の対処はこの手順の範囲外 (README の「残っている問題」)
-
-## 手順 7: 共有メッシュの束を作り、数で確かめる
-
-手順 4 の束 (まばらなメッシュ) から、密なメッシュの束 `out/<name>-dist` を作り、それから共有メッシュの束 `out/<name>-shared` を作る。
-どちらも元の束を写して作るので、元の束 `out/<name>` は変わらない。手順 4〜6 をやり直したら、この手順も 7-1 からやり直す。
-
-以下では `D=experiments/007-face-driven-avatar` とする。
-
-```bash
-D=experiments/007-face-driven-avatar
-```
-
-### 7-1. 密なメッシュの束を作る (1 分ほど)
-
-```bash
-uv run experiments/009-dense-flow/build/densify.py --bundle $D/out/<name>/bundle --out $D/out/<name>-dist/bundle --signal dist
-AVATAR_OUT=out/<name>-dist uv run $D/build/brows.py
-```
-
-- `densify.py` の出力が単体ごとに 1 行 (`simplex 0 [...]: … points, … tris, … folded, …`) で、最後の 2 行が
-  `folded …, line offset …px, >3px …%` と `-> …/out/<name>-dist/bundle` であること。folded と line offset を記録する
-  (yokko は folded 287、クジラは 52)
-- `brows.py` の出力の 1 行目が、手順 4-4 の `brows.py` と同じ側 (眉を見つけたか、眉が見えない絵か) であること。
-  `brows.py` は元の土台に戻してから眉を消すので、何度実行しても同じ結果になる
-
-### 7-2. 共有メッシュの束を作る (1〜6 分。キーが多いほど長い)
-
-```bash
-uv run experiments/009-dense-flow/build/shared.py --bundle $D/out/<name>-dist/bundle --out $D/out/<name>-shared/bundle
-AVATAR_OUT=out/<name>-shared uv run $D/build/brows.py
-AVATAR_OUT=out/<name>-shared uv run $D/build/capture.py --set all
-```
-
-- `shared.py` の出力の最後の 2 行が `<P> points, <T> tris, folded <F>, line offset …px, >3px …% (…s)` と
-  `-> …/out/<name>-shared/bundle` であること。F を記録する (yokko 52、クジラ 794)。
-  F は「どれかのキーで裏返る三角形」の数で、横を大きく向いたキーで奥に隠れる髪に出る。ここでは止めない
-- `jq -c .shared_mesh $D/out/<name>-shared/bundle/manifest.json` が `{"root":…,"step":6,"refine":6}` を出すこと
-- `brows.py` は 7-1 と同じ側であること
-- `out/<name>-shared/sheet-viewer-basic.jpg` と `sheet-viewer-expr.jpg` を開き、手順 5 の basic と expr の項目を満たすこと。
-  満たさないコマがあり、同じコマが手順 5 の `out/<name>/sheet-viewer-*.jpg` では満たしていれば、そのコマを記録して止める
-
-### 7-3. ちらつきと滑らかさを測る (束ごとに 10〜20 分)
-
-静的サーバ (8124) が動いていること。2 つの束を測る。
-
-```bash
-AVATAR_OUT=out/<name>-shared uv run $D/build/flicker.py
-AVATAR_OUT=out/<name>-dist uv run $D/build/flicker.py
+AVATAR_OUT=out/$F uv run $A/build/flicker.py
+AVATAR_OUT=out/$N-dist uv run $A/build/flicker.py
 ```
 
 どちらも出力の最後の行が `hold pops/s P (simplex switches S), sweep spike max R, move rough M spike max V` の形であること。
-束ごとに P, S, R, M, V を記録する。ビューアは、共有メッシュの束では単体の遊び (`simplexHold`) を切り、密なメッシュの束では入れて描く
-(どちらも束の manifest から決まる)。
+束ごとに P、S、R、M、V を記録する。
 
-### 7-4. 合格の基準
+### 7-3. 合格の基準
 
-次をすべて満たせば、共有メッシュの束は合格。
+次をすべて満たせば合格。
 
 | 基準 | 意味 |
 | --- | --- |
-| `<name>-shared` の P が 1 未満 | 顔を止めたときに線がちらつかない |
-| `<name>-shared` の M が `<name>-dist` の M の 1.1 倍以下 | 顔を動かしたときの滑らかさが、密なメッシュの束より悪くない |
-| `<name>-shared` の V が `<name>-dist` の V の 1.1 倍以下 | 顔を動かしたときの跳びが、密なメッシュの束より大きくない |
+| `<final>` の P が 1 未満 | 顔を止めたときに線がちらつかない |
+| `<final>` の M が `<name>-dist` の M の 1.1 倍以下 | 顔を動かしたときの滑らかさが、密なメッシュの束より悪くない |
+| `<final>` の V が `<name>-dist` の V の 1.1 倍以下 | 顔を動かしたときの跳びが、密なメッシュの束より大きくない |
 
-M と V を密なメッシュの束と比べるのは、値の大きさが動かし方の経路とキャラの絵で変わり、絶対値では決められないため。
-1.1 倍の余裕は、形の跳ぶ境が無く差が出ないはずの 2 つの束 (下の表のクジラ) で出た差 (M で 2%、V で 3% ほど) の 3 倍以上に取った。
+M と V は動かし方の経路とキャラの絵で大きさが変わるので、同じ絵の `<name>-dist` と比べる。1.1 倍の余裕は、差が出ないはずの 2 つの束で出た差
+(M で 2%、V で 3% ほど) の 3 倍以上に取った。S と R は記録するだけで、基準にしない
+(理由は [wiki](../../wiki/findings/tracking-flicker-at-simplex-edges.md))。
 
-どれだけ良くなるかは、上下 (pitch) のキーがあるかで違う。上下のキーがある束 (手順 6 を実行した束) は向きの単体が三角形で、
-pitch 0 で上下の三角形が辺を共有する。密なメッシュの束では辺の上で形が合わないので単体の遊びが要り、遊びが動かしたときに
-形を遅らせて跳ばせる。共有メッシュの束は辺の上で形が合うので、M と V がはっきり小さくなる (yokko で M 0.55 → 0.39)。
-上下のキーが無い束は単体が yaw の隣り合う 2 キーの区間で、区間どうしはキーの上 (どちらもそのキーの絵そのもの) でしか接しない。
-密なメッシュの束でも形が跳ぶ境が無いので、M と V はほぼ同じになる (クジラ)。
-
-S と R は基準にしない。共有メッシュの束は単体の遊びを入れないので、上下のキーがある束では S (向きの単体が替わった回数) が
-数百になるが、境で形が跳ばないので P には出ない (上下のキーが無い束では、止める位置が区間の中なので 0)。
-R (一定の速さで掃いたときの跳び) は、遊びを入れた束の方が小さく出る
-(遊びは向きを掃く間は効かず、キーの間で色の勝つキーが替わるコマが残るため。値は [wiki](../../wiki/findings/tracking-flicker-at-simplex-edges.md))。
-
-V の最大は、動かす経路の折り返し近くで、カメラの値のフィルタの出力が 2〜3 コマ止まってから動き出すコマに出やすい
-(止まったコマの変化が 0 なので、前後の中央値が小さくなる)。このコマは束によらず同じなので、比べる 2 つの束で同じコマに出ていれば、
-束の違いではない。`out/<name>-shared/flicker.json` と `out/<name>-dist/flicker.json` の `.move.top_spike[0].frame` で確かめられる。
-
-これまでの値:
+これまでの値 (比べる目安。合否には使わない):
 
 | 束 | 上下のキー | P | M | V | R | folded |
 | --- | --- | --- | --- | --- | --- | --- |
+| yokko 共有メッシュ、上下の段あり (`out/rows-yokko-rims`) | あり | 0.00 | 0.338 | 4.1 | 21.51 | 1412 |
+| yokko 密なメッシュ、上下の段あり (`out/rows-yokko-dist`、遊びあり) | あり | 0.16 | 0.508 | 29.9 | 2.64 | 1075 |
 | yokko 共有メッシュ (`009/out/orbit-keys-yaw-shared6`) | あり | 0.02 | 0.392 | 8.6 | 3.78 | 52 |
 | yokko 密なメッシュ (`009/out/orbit-keys-yaw-dist`、遊びあり) | あり | 0.05 | 0.546 | 22.1 | 2.31 | 287 |
 | クジラ 共有メッシュ (`out/whale-shared`) | なし | 0.13 | 0.449 | 25.9 | 4.05 | 794 |
 | クジラ 密なメッシュ (`out/whale-dist`、遊びあり) | なし | 0.13 | 0.441 | 26.5 | 3.35 | 52 |
 
-満たさない基準があれば、その値と `out/<name>-shared/flicker.jpg` (一番ちらついたコマ、一番跳んだコマ、動かして一番跳んだコマの前後) を
+満たさない基準があれば、その値と `out/<final>/flicker.jpg` (一番ちらついたコマ、一番跳んだコマ、動かして一番跳んだコマの前後) を
 README の「残っている問題」に記録して止める。
 
 最後にブラウザで完了の条件の 4 を確かめる。
 
 ```text
-http://localhost:8124/007-face-driven-avatar/?bundle=out/<name>-shared/bundle/manifest.json
+http://localhost:8124/007-face-driven-avatar/?bundle=out/<final>/bundle/manifest.json
 ```
 
 ## やり直すとき
 
-- 手順 4 は何度でもやり直せる。ただし **`sources.py` は `out/<name>/frames/` にフレームがあると展開し直さない**。
-  手順 2 か 3 で動画を作り直したときは、`out/<name>/frames/` を消してから 4-1 を実行する
-- `bundle.py` は毎回 `out/<name>/bundle/` を消して作り直す。`layers.py` は `out/<name>/layers/` を上書きする。
-  `densify.py` と `shared.py` も出力先の `bundle/` を消して作り直す
-- `eyes_sam.py` は `out/<name>/eye-masks.npz` を上書きする。このファイルを `out/<name>/` から別の場所へ移すと、
-  `layers.py` は瞳を絵の黒いかたまりから探す (SAM 2 を入れる前の方法。黒く塗った瞳の絵でしか取れない)
-- 手順 4〜6 をやり直したら、手順 7 も 7-1 からやり直す (`out/<name>-dist` と `out/<name>-shared` は元の束を写したもの)
-- 手順 1 と 3 は実行のたびに費用がかかる。生成の記録 (モデル・プロンプト・費用) は出力の横の `.json` と `outputs/log.jsonl` に残る
+どこからやり直すかは、変えた物で決まる。矢印の先を順に全部やり直す。
+
+| 変えた物 | やり直す所 |
+| --- | --- |
+| 設定ファイルの `sides` | その段の 5-4 → 5-5 → 5-6 → 6 → 7 |
+| 設定ファイルの `inner` | その段の `rows fit` → 5-6 → 6 → 7 |
+| `p+10` か `p-10` の絵か動画 | その段の続き → 同じ側の 20° の段 (`p+20` か `p-20`) の 5-4 から → 5-6 → 6 → 7 |
+| `p+20` か `p-20` の絵か動画 | その段の続き → 5-6 → 6 → 7 |
+| 正面の絵 (5-2) | 5-3 から全部 |
+| 回転動画 (手順 2、3) | 手順 4 から全部 |
+
+- 回転動画を作り直したときは、`out/<name>/frames/` の名前を変えてから 4-1 を実行する (`sources.py` は、フレームがあると展開し直さない)。
+  正面で上下を向く動画を作り直したときは、`out/<name>/rows/front/frames/` も同じ
+- 4-1 の `sources.py` を実行し直すと `out/<name>/sources.json` が左右だけに戻る。手順 6 の前に `rows sources` を実行し直す
+- `rows videos` は、できている動画を飛ばす。作り直すときは `--only` で名前を指す。同じ名前の動画が複数あると、一番新しい物を使う
+- `eyes_sam.py`、`layers.py`、`bundle.py`、`densify.py`、`shared.py` は、前の出力を上書きするか消して作り直す。`bake.py` だけは上書きしない (6-4)
+- `eyes_sam.py` の `eye-masks.npz` が無いと、`layers.py` は瞳を絵の黒いかたまりから探す。黒く塗った瞳の絵でしか取れないので、移さない
+- 生成の記録 (モデル・プロンプト・費用) は出力の横の `.json` と `outputs/log.jsonl` に残る
 - 公開バケットに置いた動画を取り下げるときは次を実行する。眼鏡を消した動画を作り終えた後なら、取り下げても手順 4 以降に影響しない
 
   ```bash
   gcloud storage rm gs://pokutuna-public/moemoe-avatar2d/<name>-orbit.mp4
   ```
 
-  手順 6 で置いた動画も同じく、眼鏡なしの動画を作り終えた後なら取り下げてよい (`gcloud storage rm 'gs://pokutuna-public/moemoe-avatar2d/<name>-tilt-*.mp4'`)
-- 手順 6 で動画を作り直したときは、`out/<name>/frames/tilt-<dir><yaw>` と `tilt-<dir><yaw>-ng` (例: `tilt-up+0`) を消してから 6-6 を実行する
-
 - `gen_image.py` / `gen_video.py` が `401` で失敗したら API キーが無効 (期限切れなど)。OpenRouter でキーを作り直して `.env` を更新し、共通の準備からやり直す
-- `out/` は gitignore されているので、作った束はコミットされない
+- `out/` は gitignore されているので、作った束はコミットされない。設定ファイル `characters/<name>.json` はコミットの対象になる

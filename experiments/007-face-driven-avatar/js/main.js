@@ -9,7 +9,7 @@ import {
   MicMouth,
   VOWELS,
 } from "./sources.js";
-import { loadBundle, locate, projectTo, drawParts, ponytailAt, neckAt } from "./rig.js";
+import { loadBundle, locate, projectTo, drawParts, rimsAt, ponytailAt, neckAt } from "./rig.js";
 import { Renderer } from "./renderer.js";
 import { Ponytail } from "./ponytail.js";
 import { ColorFade, SimplexHold } from "./colorfade.js";
@@ -296,7 +296,8 @@ function frame(now) {
   // 部品の位置はキーごとに 1 つなので、単体をまたいでも途切れない (遊びの単体を延ばして使うと、替わるときに跳ぶ)
   const at = hold ? locate(B, p.yaw, p.pitch) : loc;
   const ex = app.expr.step(dt);
-  drawParts(parts.getContext("2d"), B, at, p, show(), ex);
+  const rims = $("glasses").checked ? rimsAt(B, at) : null;
+  drawParts(parts.getContext("2d"), B, at, p, show(), ex, rims);
 
   // 首の付け根 (roll の軸)。口の中央から下へ (あごの下)
   const mouth = neckAt(B, at);
@@ -318,6 +319,7 @@ function frame(now) {
     keys,
     parts,
     glasses: $("glasses").checked,
+    glassesCut: rims?.span,
     masks,
     tail,
     roll,
