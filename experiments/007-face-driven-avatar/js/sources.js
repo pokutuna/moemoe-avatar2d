@@ -25,8 +25,8 @@ export class SliderSource {
   }
 }
 
-/** 画面上の視線 (-1〜1) を eyeLook* に直す (SliderSource / EmulatorSource 用) */
-function gazeToBlendshapes(x, y) {
+/** 画面上の視線 (-1〜1) を eyeLook* に直す (SliderSource / EmulatorSource / VtsSource 用) */
+export function gazeToBlendshapes(x, y) {
   const r = Math.max(0, x) / 1.5,
     l = Math.max(0, -x) / 1.5;
   return {

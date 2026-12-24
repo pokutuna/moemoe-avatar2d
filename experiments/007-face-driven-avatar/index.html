@@ -119,17 +119,25 @@
         <option value="emulator" selected>まね</option>
         <option value="slider">スライダー</option>
         <option value="camera">カメラ</option>
+        <option value="vts">VTube Studio</option>
       </select>
       <div class="seg" id="sourceSeg">
         <button data-value="emulator" title="話している人の動きをまねる">まね</button>
         <button data-value="slider">スライダー</button>
         <button data-value="camera" title="MediaPipe で顔を追う">カメラ</button>
+        <button data-value="vts" title="VTube Studio が追った顔の値を受ける">VTS</button>
       </div>
 
       <div class="stack sub" data-source="camera">
         <button id="calibrate">いまを正面にする</button>
         <label class="row"><input id="showVideo" type="checkbox" checked> カメラの映像を出す</label>
         <label class="row"><input id="mirror" type="checkbox" checked> 鏡のように動かす</label>
+      </div>
+      <div class="stack sub" data-source="vts">
+        <p class="hint">VTube Studio を起動し、設定の「Allow Plugin API access」を入れる</p>
+        <button id="vtsCalibrate">いまを正面にする</button>
+        <label><span>左右の向きの倍率 <output id="vtsGainV"></output></span><input id="vtsGain" type="range" min="0.5" max="3" step="0.1" value="1.5"></label>
+        <label class="row"><input id="vtsFlip" type="checkbox"> 左右を反転する</label>
       </div>
       <div class="stack sub" data-source="emulator">
         <label class="row"><input id="talk" type="checkbox" checked> しゃべる</label>

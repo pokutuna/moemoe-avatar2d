@@ -9,6 +9,7 @@ import {
   MicMouth,
   VOWELS,
 } from "./sources.js";
+import { VtsSource } from "./vts.js";
 import { loadBundle, locate, projectTo, drawParts, rimsAt, ponytailAt, neckAt } from "./rig.js";
 import { Renderer } from "./renderer.js";
 import { Ponytail } from "./ponytail.js";
@@ -162,6 +163,10 @@ const app = {
     emulator: new EmulatorSource(),
     slider: new SliderSource(sliderValue),
     camera: null,
+    vts: new VtsSource({
+      port: Number(new URLSearchParams(location.search).get("vtsPort")) || undefined,
+      onStatus: (s) => ($("status").textContent = s),
+    }),
   },
   source: null,
   mic: null,
@@ -195,7 +200,11 @@ async function setSource(name) {
       return;
     }
   }
+  // 正面の基準は入力源ごとのもの。VTS の接続は、選んでいる間だけ
+  if (app.source && app.source !== app.sources[name]) app.mapper.neutral = { yaw: 0, pitch: 0, roll: 0 };
+  if (app.source === app.sources.vts) app.sources.vts.stop();
   app.source = app.sources[name];
+  if (name === "vts") app.sources.vts.start();
   // スライダーは手で動かすとき以外はなめらかにする
   app.mapper.opts.smoothing = name !== "slider";
   app.mapper.opts.mirror = $("mirror").checked && name === "camera";
@@ -411,9 +420,16 @@ async function main() {
   gain();
   $("source").addEventListener("change", (e) => setSource(e.target.value));
   $("mirror").addEventListener("change", () => setSource($("source").value));
-  $("calibrate").addEventListener("click", () =>
-    app.mapper.calibrate(app.frame),
-  );
+  for (const id of ["calibrate", "vtsCalibrate"])
+    $(id).addEventListener("click", () => {
+      if (app.frame?.confidence >= 0.3) app.mapper.calibrate(app.frame);
+    });
+  const vtsOpts = () => {
+    app.sources.vts.gain = Number($("vtsGain").value);
+    app.sources.vts.flip = $("vtsFlip").checked;
+  };
+  for (const id of ["vtsGain", "vtsFlip"]) $(id).addEventListener("input", vtsOpts);
+  vtsOpts();
   $("talk").addEventListener(
     "change",
     (e) => (app.sources.emulator.talk = e.target.checked),
@@ -440,6 +456,10 @@ async function main() {
   app.sources.emulator.talk = $("talk").checked;
   app.sources.emulator.amount = Number($("amount").value);
   if ($("mic").checked) $("mic").dispatchEvent(new Event("change"));
+  // ?input=vts で入力源を指定して開く (OBS のブラウザソース用)
+  const input = new URLSearchParams(location.search).get("input");
+  if (input && [...$("source").options].some((o) => o.value === input)) $("source").value = input;
+  syncSourceUI();
   await setSource($("source").value);
   requestAnimationFrame(frame);
 }
