@@ -50,6 +50,10 @@ MOUTH_MIN = 60  # 緩めた条件 (line_components の loose) で口とみなす
 MOUTH_NEAR = 80  # 口のヒントから、かたまりの外接矩形の中心までの最大の距離 (px)
 MOUTH_DARK = 150  # 口の線とみなす暗さ (グレー。肌は 200 より明るい)
 MOUTH_GAP = (25, 5)  # 口の線の切れ目をつなぐ長方形 (幅, 高さ px)
+MOUTH_INSIDE = 3000  # 口の線で囲まれた中 (舌など) とみなす穴の最大の面積 (px)
+OUTLINE = 17  # 輪郭の線とみなす、背景からの幅 (px)。線の太さ (約 12) とにじみ
+MOUTH_CURVE = 0.15  # 鼻とつながる口の、閉じたときの反り (口の幅の半分に対する、中央が両端より下がる割合)
+NOSE_MIN = 250  # 口とつながった鼻とみなす太いかたまりの最小の面積 (px)
 GLASS_DE = 18  # 眼鏡とみなす色差 (Lab)
 LENS_MAX_AREA = 30000  # レンズの内側の上限 (768px 四方で 1 つ約 8000)。超えたら背景までつながっている
 FILL_BY_SIDE = True  # 消した所を、外の塗りの色の群れごとに埋める
@@ -191,20 +195,95 @@ def mouth_follow(img: np.ndarray, prev: np.ndarray) -> np.ndarray | None:
     return None
 
 
-def mouth_shape(mask: np.ndarray) -> dict:
+def without_outline(img: np.ndarray) -> np.ndarray:
+    """輪郭の線 (白い背景に接する、線の太さぶんの帯) を白く塗った絵。横を向いて口が輪郭に触れるときに使う。"""
+    n, lab, _, _ = cv2.connectedComponentsWithStats((gray(img) > 235).astype(np.uint8), 4)
+    edge = np.concatenate([lab[0], lab[-1], lab[:, 0], lab[:, -1]])
+    bg = np.isin(lab, np.unique(edge[edge != 0]))
+    out = img.copy()
+    out[cv2.dilate(bg.astype(np.uint8), disk(2 * OUTLINE + 1)).astype(bool)] = 255
+    return out
+
+
+def split_nose(mask: np.ndarray) -> tuple[np.ndarray, float]:
+    """口のかたまりから、つながった鼻 (線より太いかたまりのうち一番上のもの) を除き、開いた口の中を足す。
+
+    口の線で囲まれた中 (舌や口の中の色) は線ではないので、足さないと口を消したときに残る。
+    鼻を除いて切れ端 (鼻の角) が残ったら、一番大きいかたまりだけを口とし、切れ端は鼻の側に残す。
+    戻り値は口のマスクと、口の線の太さ (線の芯で測った中央値。口の中を足すと最大の太さでは測れない)。
+    """
+    m = mask.astype(np.uint8)
+    n, lab, st, _ = cv2.connectedComponentsWithStats(
+        cv2.morphologyEx(m, cv2.MORPH_OPEN, disk(OPEN)), 8
+    )
+    full = fill_holes(m, MOUTH_INSIDE).astype(bool)
+    line = mask.astype(bool)
+    big = [i for i in range(1, n) if st[i][4] >= NOSE_MIN]
+    if big:
+        nose = lab == min(big, key=lambda i: st[i][1])
+        rest = ~cv2.dilate(nose.astype(np.uint8), disk(5)).astype(bool)
+        full, line = full & rest, line & rest
+        n, lab, st, _ = cv2.connectedComponentsWithStats(full.astype(np.uint8), 8)
+        if n > 1:
+            keep = lab == 1 + int(np.argmax(st[1:, 4]))
+            full, line = full & keep, line & keep
+    dist = cv2.distanceTransform(line.astype(np.uint8), cv2.DIST_L2, 3)
+    return full, float(np.median(dist[skeletonize(line)]) * 2)
+
+
+def mouth_shape(mask: np.ndarray, width: float | None = None, yaw: float = 0) -> dict:
+    """口の両端・中央・線の太さ。
+
+    width (split_nose の太さ) があれば、鼻の下で山形になる口。ビューアの表情は、素の口が少し笑っている前提で
+    反りに倍率を掛けるので、山形のまま中央を取ると笑顔ほど口角が下がる。中央は両端の線から MOUTH_CURVE だけ下に置く。
+    """
     ys, xs = np.nonzero(mask)
     left = [float(xs.min()), float(ys[xs == xs.min()].mean())]
     right = [float(xs.max()), float(ys[xs == xs.max()].mean())]
     mid_x = (left[0] + right[0]) / 2
     mid = [mid_x, float(ys[np.abs(xs - mid_x) < 2].mean())]
-    dist = cv2.distanceTransform(mask.astype(np.uint8), cv2.DIST_L2, 3)
+    if width is not None:
+        # rig.js の drawMouth と同じく、横を向いて縮んだ幅を正面の幅に戻して縦の大きさを決める
+        half = (right[0] - left[0]) / 2 / max(0.55, np.cos(np.radians(yaw)))
+        mid[1] = (left[1] + right[1]) / 2 + MOUTH_CURVE * half
+    else:
+        width = float(
+            cv2.distanceTransform(mask.astype(np.uint8), cv2.DIST_L2, 3).max() * 2
+        )
     r = lambda p: [round(p[0], 1), round(p[1], 1)]  # noqa: E731
     return {
         "left": r(left),
         "right": r(right),
         "mid": r(mid),
-        "thickness": round(float(dist.max() * 2), 1),
+        "thickness": round(width, 1),
     }
+
+
+def muzzle_shape(img: np.ndarray, mask: np.ndarray, shape: dict) -> dict | None:
+    """鼻の下で山形になる口の、線の芯が通る点。mask は split_nose の口、img は舌だけに色のある線画。
+
+    n: 左右の線が鼻の下で出会う点、ml, mr: 左右の線の中ほど、tl, tr, tb: 開いた口の左右の端と底。
+    """
+    a = cv2.cvtColor(img, cv2.COLOR_BGR2LAB)[..., 1]
+    near = cv2.dilate(mask.astype(np.uint8), disk(9))
+    n, lab, st, _ = cv2.connectedComponentsWithStats(((a > 140) & (near > 0)).astype(np.uint8), 8)
+    if n < 2:
+        return None
+    ys, xs = np.nonzero(lab == 1 + int(np.argmax(st[1:, 4])))
+    h = shape["thickness"] / 2
+    top = np.array([xs[ys <= ys.min() + 1].mean(), ys.min() - h])
+    tl = [xs.min() - h * 0.7, ys[xs == xs.min()].mean()]
+    tr = [xs.max() + h * 0.7, ys[xs == xs.max()].mean()]
+    cx = (xs.min() + xs.max()) // 2
+    tb = [cx, ys[np.abs(xs - cx) < 2].max() + h]
+
+    def arm(end):
+        x = round((end[0] + top[0]) / 2)
+        col = np.nonzero(mask[:, x])[0]
+        return [x, col.min() + h] if len(col) else [x, (end[1] + top[1]) / 2]
+
+    pts = {"n": top, "ml": arm(shape["left"]), "mr": arm(shape["right"]), "tl": tl, "tr": tr, "tb": tb}
+    return {k: [round(float(v), 1) for v in p] for k, p in pts.items()}
 
 
 # ---- 眼鏡 ----
@@ -557,6 +636,9 @@ def debris(img: np.ndarray, area: np.ndarray) -> np.ndarray:
     return big[labs]
 
 
+LINEART = False  # 線画 (flatten.py)。sources.json の hints.lineart で決まる
+
+
 def erase(
     img: np.ndarray,
     mask: np.ndarray,
@@ -590,8 +672,12 @@ def erase(
     keep = (
         cv2.dilate(crossing.astype(np.uint8), np.ones((3, 3), np.uint8)) & region
     ).astype(bool)
-    out = cv2.inpaint(img, region * 255, 7, cv2.INPAINT_TELEA)
-    if FILL_BY_SIDE:
+    if LINEART:  # 地は白だけ。inpaint は残す線の黒を引き込む
+        out = img.copy()
+        out[region.astype(bool)] = 255
+    else:
+        out = cv2.inpaint(img, region * 255, 7, cv2.INPAINT_TELEA)
+    if FILL_BY_SIDE and not LINEART:
         out = fill_by_side(img, region.astype(bool), out)
     if lens is not None:
         ys, xs = np.nonzero(region)
@@ -760,6 +846,8 @@ def track_clip(clip: dict, ngs: dict, hints: dict, found: dict | None = None) ->
                     > 0
                 )
                 mouth = mouth_follow(img, moved)
+                if mouth is None and hints.get("nose"):
+                    mouth = mouth_follow(without_outline(img), moved)
         else:
             mouth = mouth_initial(img, mouth_hint)
         if mouth is not None:
@@ -783,23 +871,31 @@ def main() -> None:
         help="消した所をふつうの inpaint だけで埋める (以前の動き。比べる用)",
     )
     args = ap.parse_args()
-    global FILL_BY_SIDE
+    global FILL_BY_SIDE, LINEART
     FILL_BY_SIDE = not args.no_fill_by_side
 
     src = load_json(OUT / "sources.json")
     frames = {f["id"]: f for c in src["clips"] for f in c["frames"]}
+    LINEART = bool(src["hints"].get("lineart"))
     origs, ngs, shifts = {}, {}, {}
+    finds = {}  # 瞳と口を探す絵
     for fid, f in frames.items():
         o = read(f["orig"])
         n, shift = align_to(o, read(f["ng"])) if f.get("ng") else (o, [0, 0])
         origs[fid], ngs[fid], shifts[fid] = o, n, shift
+        finds[fid] = read(f["find"]) if f.get("find") else n
 
     found = {}
     for clip in src[
         "clips"
     ]:  # seed のあるクリップは、seed を含むクリップより後に並べる
-        for fid, v in track_clip(clip, ngs, src["hints"], found).items():
+        for fid, v in track_clip(clip, finds, src["hints"], found).items():
             found.setdefault(fid, v)  # 正面は両方のクリップに入る。先にたどった方を使う
+
+    if src["hints"].get("nose"):  # たどり終えてから分ける (たどるのは鼻とつながったかたまりの方が安定する)
+        for v in found.values():
+            if v["mouth"] is not None:
+                v["mouth"], v["mouth_width"] = split_nose(v["mouth"])
 
     # eyes_sam.py の瞳のマスクがあれば、瞳はそれを使う (色のついた虹彩も丸ごと取れる)。口はここでたどったもの
     sam = OUT / "eye-masks.npz"
@@ -873,9 +969,16 @@ def main() -> None:
                 base = flatten_iris(o, base, p, 9)
         rec["mouth"] = None
         if v["mouth"] is not None:
-            rec["mouth"] = mouth_shape(v["mouth"])
+            rec["mouth"] = mouth_shape(
+                v["mouth"], v.get("mouth_width"), f["pose"][0]
+            )
             if not f.get("fl"):
                 base = erase(base, v["mouth"], 7, filled=filled)
+            if LINEART and v.get("mouth_width"):
+                rec["mouth"]["muzzle"] = muzzle_shape(o, v["mouth"], rec["mouth"])
+                near = cv2.dilate(v["mouth"].astype(np.uint8), disk(21)) > 0
+                lab_a = cv2.cvtColor(base, cv2.COLOR_BGR2LAB)[..., 1]
+                base[near & (lab_a > 131)] = 255  # 鼻との境に残る舌の色
         area = np.logical_or.reduce(filled) if filled else np.zeros(o.shape[:2], bool)
         dm = debris(base, area)
         rec["debris"] = int(dm.sum())

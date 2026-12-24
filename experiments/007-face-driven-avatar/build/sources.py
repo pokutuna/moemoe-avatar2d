@@ -98,6 +98,11 @@ def main() -> None:
     )
     ap.add_argument("--mouth", default="370,515", help="正面の口のおおよその位置")
     ap.add_argument(
+        "--nose",
+        action="store_true",
+        help="口の線とつながった、線より太い鼻がある (動物など)。layers.py が鼻を土台に残し、口だけを消す",
+    )
+    ap.add_argument(
         "--tilt",
         action="append",
         default=[],
@@ -201,6 +206,7 @@ def main() -> None:
             "hints": {
                 "eyes": [list(map(float, h.split(","))) for h in args.eyes.split(";")],
                 "mouth": list(map(float, args.mouth.split(","))),
+                **({"nose": True} if args.nose else {}),
             },
             "clips": clips,
             "frames_in_video": n,

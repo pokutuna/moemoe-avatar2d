@@ -1,0 +1,13 @@
+{
+ "subject": "white dog",
+ "looks": "round white head with exactly three short black hairs on top, the same floppy beige ears, the same two short black eyebrows, the same small solid black eyes, one small solid black upright teardrop mark, taller than wide, joined to the top of the mouth line in every row, the same small pink tongue right under that mark in every row, a clear gap of plain fur between the mouth line and the paws in every row (the mouth never touches or overlaps the paw outlines)",
+ "eyes": "small solid black ovals without highlights",
+ "paint": "soft gradient colors and shading",
+ "body": "the two crossed white front paws",
+ "glasses": false,
+ "sides": {
+  "left": ["Row 2: the black teardrop mark on the mouth line is a flat ink mark, not a 3D snout: copy its exact outline from the cell directly above (narrow, upright, pointed at the top, taller than it is wide) and only move it with the tilt. Its shape does not change when the head tilts. The eyes are fully open solid black ovals with the same outline as in the cell above."],
+  "right": ["Row 4: the black teardrop mark on the mouth line is a flat ink mark, not a 3D snout: copy its exact outline from the cell directly above (narrow, upright, pointed at the top, taller than it is wide) and only move it with the tilt. Its shape does not change when the head tilts. The eyes are fully open solid black ovals with the same outline as in the cell above."]
+ },
+ "inner": {}
+}

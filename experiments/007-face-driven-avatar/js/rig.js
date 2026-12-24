@@ -367,7 +367,11 @@ export function drawParts(ctx, bundle, loc, p, show, ex, rims = null) {
       mid: mb.mix((m) => m.mid),
       thickness: thick,
     };
-    drawMouth(ctx, m, p.mouthOpen, p.mouthRound, p.yaw, line, ex.mouthCurve);
+    const mz = blend(bundle, loc, (k) => k.mouth?.muzzle);
+    if (mz) {
+      for (const k of ["n", "ml", "mr", "tl", "tr", "tb"]) m[k] = mz.mix((v) => v[k]);
+      drawMuzzle(ctx, m, p.mouthOpen, p.mouthRound, p.yaw, line, ex.mouthCurve);
+    } else drawMouth(ctx, m, p.mouthOpen, p.mouthRound, p.yaw, line, ex.mouthCurve);
   }
   drawMarks(ctx, eyeInfo, ex, line, thick);
   if (rims) drawRims(ctx, rims, bundle.rims, line);
@@ -712,6 +716,73 @@ function drawMouth(ctx, m, open, round, yaw, line, curve = 1) {
   ctx.strokeStyle = line;
   ctx.lineWidth = lw;
   ctx.stroke(shape);
+}
+
+const MUZZLE_TONGUE = "#f0a596"; // flatten.py の TONGUE と同じ色
+
+/** 鼻の下で山形になる口。閉じたときは元の絵の線をなぞり、開くと舌の下の線が下がる */
+function drawMuzzle(ctx, m, open, round, yaw, line, curve = 1) {
+  const o = Math.max(0, Math.min(1, open)),
+    r = Math.max(0, Math.min(1, round));
+  const half = (m.right[0] - m.left[0]) / 2;
+  const vs = half / Math.max(0.55, Math.cos((yaw * Math.PI) / 180)); // 縦の単位
+  // 表情で口の端を上下させる。鼻の下から離れた点ほど大きく動かし、すぼめると鼻の下へ寄せる
+  const tf = (q) => {
+    const x = (q[0] - m.n[0]) / half;
+    return [m.n[0] + (q[0] - m.n[0]) * (1 - 0.45 * r), q[1] + (1 - curve) * 0.2 * vs * Math.min(1, x * x)];
+  };
+  const h = m.thickness / 2;
+  const N = m.n,
+    L = tf([m.left[0] + h, m.left[1]]),
+    R = tf([m.right[0] - h, m.right[1]]),
+    ML = tf(m.ml),
+    MR = tf(m.mr),
+    // 開くと口の左右の端も、山形の線に沿って外へ広がる
+    TL = lerp2(tf(m.tl), ML, 0.8 * o),
+    TR = lerp2(tf(m.tr), MR, 0.8 * o);
+  const TB = tf(m.tb);
+  TB[1] += o * vs * 0.55;
+  // 2 次ベジエが t = 0.5 で q を通る制御点
+  const through = (a, q, b) => [2 * q[0] - (a[0] + b[0]) / 2, 2 * q[1] - (a[1] + b[1]) / 2];
+  // 下の線は、開くほど丸くふくらむ 3 次ベジエ (中点が TB)
+  const w = 0.15 + 0.35 * o;
+  const cy = (8 * TB[1] - TL[1] - TR[1]) / 6;
+  const jaw = [
+    [TL[0] - (TR[0] - TL[0]) * (w - 0.35), cy],
+    [TR[0] + (TR[0] - TL[0]) * (w - 0.35), cy],
+  ];
+  const inside = new Path2D();
+  inside.moveTo(...N);
+  inside.lineTo(...TL);
+  inside.bezierCurveTo(...jaw[0], ...jaw[1], ...TR);
+  inside.closePath();
+  ctx.fillStyle = MUZZLE_TONGUE;
+  ctx.fill(inside);
+  if (o > 0.02) {
+    ctx.save();
+    ctx.clip(inside);
+    const a = ctx.globalAlpha;
+    ctx.globalAlpha = a * Math.min(1, o / 0.25);
+    ctx.fillStyle = INSIDE;
+    ctx.fill(inside);
+    ctx.globalAlpha = a;
+    ctx.fillStyle = MUZZLE_TONGUE;
+    ctx.beginPath();
+    ctx.ellipse(TB[0], TB[1], (TR[0] - TL[0]) * 0.5, (TB[1] - N[1]) * 0.5, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+  ctx.lineCap = "round";
+  ctx.lineJoin = "round";
+  ctx.lineWidth = m.thickness * 0.95;
+  ctx.strokeStyle = line;
+  ctx.beginPath();
+  ctx.moveTo(...TL);
+  ctx.bezierCurveTo(...jaw[0], ...jaw[1], ...TR);
+  ctx.moveTo(...L);
+  ctx.quadraticCurveTo(...through(L, ML, N), ...N);
+  ctx.quadraticCurveTo(...through(N, MR, R), ...R);
+  ctx.stroke();
 }
 
 /** 単体のキーのおさげ (付け根・毛先) を重みで混ぜる。見えないキーは除いて重みを配り直す */

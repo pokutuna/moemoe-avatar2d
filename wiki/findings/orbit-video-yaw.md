@@ -3,10 +3,11 @@ type: Finding
 title: 回転動画のフレーム番号は向きではない
 description: 360° 回転動画 (H3 + 360° Orbit LoRA) のフレームに「i 番 = 5i°」と向きを付けると、絵の向きとずれる。回り始めが遅く (「30°」のフレームが実際は約 15°)、同じ設定で別々に作った動画どうしでも回る速さが違う。そのままキーにすると、yaw を動かしたとき正面の近くで止まって見え、段の間では別の向きの絵が混ざる。キーの yaw は絵の口の横のずれ (sin) と両目の間隔 (cos) から測って付ける
 tags: [video-generation, minimax-h3, morphing]
-timestamp: 2026-12-11T04:10:00+09:00
+timestamp: 2026-12-24T01:40:00+09:00
 resource: experiments/007-face-driven-avatar/build/bundle.py
 sources:
   - experiments/009-dense-flow/README.md
+  - experiments/007-face-driven-avatar/README.md
   - experiments/009-dense-flow/out/orbit-keys/layers.json
 ---
 
@@ -31,6 +32,12 @@ sources:
 - 007 の `bundle.py --measure-yaw`: 段ごとに yaw 0 のキーからの口のずれ dx を測り、yaw = asin(dx / R)。R は全段で 1 つ (186.6px) で、両目の間隔から cos で測った yaw (15〜50° のキー) に合わせて決める。向きの空間の分割は測った yaw でやり直す
 - 正面の近くは cos がほとんど変わらないので、両目の間隔だけでは測れない。口のずれ (sin) を主に使う
 - 直した束 (`experiments/009-dense-flow/out/orbit-keys-yaw-flow`) では、yaw を 1° 動かしたときの差がほぼ一定 (3.9〜4.6) になり、同じ yaw なら pitch を変えても向きがそろった
+
+## 測り方が合わなかった例 (2026-12-24, 007 の犬)
+
+- 口が左右で非対称な絵では、口の中央のずれから測る向きが偏った (名目 -45° を -57°、+50° を +41° と測定)
+- 鼻の位置で測ると、この動画は ±55° でほぼ等速だった (正弦との差は rms 0.5px)。速さは動画ごとに違うので、等速の動画もある
+- この動画では `--measure-yaw` を使わず、フレーム番号の向きのままキーにした
 
 ## 示唆
 
