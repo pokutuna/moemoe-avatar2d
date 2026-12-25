@@ -26,6 +26,20 @@
         "experiments"
       ],
       "port": 8124
+    },
+    {
+      "name": "app",
+      "runtimeExecutable": "python3",
+      "runtimeArgs": [
+        "-m",
+        "http.server",
+        "8130",
+        "--bind",
+        "127.0.0.1",
+        "--directory",
+        "app/web"
+      ],
+      "port": 8130
     }
   ]
 }

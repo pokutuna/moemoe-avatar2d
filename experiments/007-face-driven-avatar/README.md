@@ -65,19 +65,9 @@ VTube Studio (PC 版) をトラッカーとして使い、公開 API ([仕様](h
   - 白いままの画素を背景とするので、キャラの端に白い服や白髪がある絵ではうまく抜けないはず (未確認)
   - 確認は手元のブラウザで行った。OBS では未確認
 
-### 人に渡す (配布 zip)
+### 人に渡す
 
-```bash
-uv run --script experiments/007-face-driven-avatar/build/package.py
-```
-
-`out/dist/moemoe-avatar.zip` (約 64 MB) ができる。中身はビューア、束 1 つ (既定は A++。`--bundle` で替える)、`start.command` (macOS)、`start.bat` + `serve.ps1` (Windows)、`README.txt`。
-展開して起動スクリプトを開くと、`localhost:8124` だけで受けるサーバが立ってブラウザが開く。
-
-- macOS の `start.command` は、展開したものを手元で起動して確かめた (ポートを変えて)。ダウンロードした zip での Gatekeeper の挙動は未確認
-- Windows の起動は未確認
-- カメラの入力は MediaPipe を CDN から読むので、ネット接続が要る
-- 渡す前に、キャラの権利と、絵を作った動画生成モデルの利用条件 ([MiniMax H3](../../wiki/research/minimax-h3.md)) を確かめる
+配るアプリは、この実験から切り出した [app/](../../app/README.md)。コードは別に持つので、ここを直しても `app/` は変わらない。
 
 ### 束を作る
 

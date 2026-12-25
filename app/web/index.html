@@ -1,0 +1,228 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>2D アバター</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    font-family: system-ui, sans-serif;
+    font-size: 14px;
+    --accent: #e8577a;
+    --line: #8884;
+    --card: #8881;
+    --muted: #888;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; display: flex; gap: 16px; padding: 16px; align-items: flex-start; }
+  #stage { position: sticky; top: 16px; flex: 0 0 auto; }
+  #view { width: min(calc(100vh - 32px), calc(100vw - 32px - 356px), 720px); aspect-ratio: 1; background: #fff; border-radius: 10px; display: block; }
+  /* カメラの映像はキャラの右上の空いた所に重ねる。隠すときも再生は続ける (display: none だと iOS で止まることがある) */
+  #video {
+    position: absolute; top: 10px; right: 10px; width: 26%;
+    transform: scaleX(-1); border-radius: 8px; box-shadow: 0 2px 8px #0004;
+    transition: opacity 0.2s;
+  }
+  #video.off { opacity: 0; pointer-events: none; }
+  #fps { position: absolute; left: 10px; bottom: 8px; font-size: 11px; color: #999; font-variant-numeric: tabular-nums; }
+
+  /* 透明を選んだとき、画面では市松で示す (OBS には透けて出る) */
+  #view.checker { background: repeating-conic-gradient(#ccc 0% 25%, #fff 0% 50%) 0 0 / 24px 24px; }
+  /* 配信向け: 絵だけを窓いっぱいに出し、ページの地は透かす */
+  html.stage-only { color-scheme: normal; background: transparent; }
+  body.stage-only { display: block; padding: 0; background: transparent; }
+  body.stage-only aside, body.stage-only #fps, body.stage-only #video { display: none; }
+  body.stage-only #stage { position: static; }
+  body.stage-only #view { width: min(100vw, 100vh); border-radius: 0; margin: 0 auto; }
+  body.stage-only #view.checker { background: transparent; }
+
+  aside { width: 340px; flex: 0 0 340px; display: flex; flex-direction: column; gap: 10px; }
+  header h1 { font-size: 15px; margin: 0 0 2px; }
+  #info { color: var(--muted); font-size: 12px; }
+  #status { color: #c60; font-size: 13px; }
+  #status:empty { display: none; }
+
+  section, details { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; background: var(--card); }
+  section > h2, summary { font-size: 13px; font-weight: 600; margin: 0 0 8px; }
+  summary { cursor: pointer; margin: 0; list-style-position: inside; }
+  details[open] > summary { margin-bottom: 8px; }
+  .stack { display: flex; flex-direction: column; gap: 8px; }
+  [hidden] { display: none !important; }
+
+  label { display: flex; flex-direction: column; gap: 2px; }
+  label.row { flex-direction: row; align-items: center; gap: 6px; }
+  label > span { display: flex; justify-content: space-between; gap: 8px; }
+  output { color: var(--muted); font-variant-numeric: tabular-nums; }
+  .hint { color: var(--muted); font-size: 11.5px; line-height: 1.4; margin: 0; }
+  label.row + .hint, label + .hint { margin-top: -4px; padding-left: 2px; }
+  label.row + .hint { padding-left: 22px; }
+  input[type=range] { width: 100%; margin: 2px 0; }
+  select { width: 100%; padding: 4px; }
+  button { padding: 5px 8px; border-radius: 6px; border: 1px solid var(--line); background: Canvas; color: CanvasText; cursor: pointer; }
+  button:hover { border-color: var(--accent); }
+  pre { margin: 0; font-size: 12px; line-height: 1.35; }
+
+  .buttons { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; }
+  .buttons button { white-space: nowrap; padding: 6px 2px; }
+  .buttons button[aria-pressed="true"] { background: var(--accent); color: #fff; border-color: var(--accent); }
+  .seg { display: flex; border: 1px solid var(--line); border-radius: 7px; overflow: hidden; }
+  .seg button { flex: 1; border: 0; border-radius: 0; padding: 6px 4px; }
+  .seg button + button { border-left: 1px solid var(--line); }
+  .seg button[aria-pressed="true"] { background: var(--accent); color: #fff; }
+  .vowels { display: flex; gap: 4px; }
+  .vowels button { flex: 1; padding: 3px; }
+  .sub { border-left: 2px solid var(--line); padding-left: 10px; }
+  #reset { align-self: flex-start; font-size: 12px; }
+
+  @media (max-width: 760px) {
+    body { flex-direction: column; padding: 10px; }
+    #stage { position: relative; top: 0; align-self: center; }
+    #view { width: min(calc(100vw - 20px), 70vh); }
+    aside { width: 100%; flex-basis: auto; }
+  }
+</style>
+</head>
+<body>
+<div id="stage">
+  <canvas id="view"></canvas>
+  <video id="video" class="off" playsinline muted></video>
+  <div id="fps"></div>
+</div>
+<aside>
+  <header>
+    <h1>2D アバター</h1>
+    <div id="info"></div>
+  </header>
+  <div id="status"></div>
+
+  <section>
+    <h2>表情 <span class="hint">(数字キー 1〜6)</span></h2>
+    <div id="expressions" class="buttons"></div>
+  </section>
+
+  <section>
+    <h2>入力</h2>
+    <div class="stack">
+      <select id="source" hidden>
+        <option value="emulator" selected>まね</option>
+        <option value="slider">スライダー</option>
+        <option value="camera">カメラ</option>
+        <option value="vts">VTube Studio</option>
+      </select>
+      <div class="seg" id="sourceSeg">
+        <button data-value="emulator" title="話している人の動きをまねる">まね</button>
+        <button data-value="slider">スライダー</button>
+        <button data-value="camera" title="MediaPipe で顔を追う">カメラ</button>
+        <button data-value="vts" title="VTube Studio が追った顔の値を受ける">VTS</button>
+      </div>
+
+      <div class="stack sub" data-source="camera">
+        <button id="calibrate">いまを正面にする</button>
+        <label class="row"><input id="showVideo" type="checkbox" checked> カメラの映像を出す</label>
+        <label class="row"><input id="mirror" type="checkbox" checked> 鏡のように動かす</label>
+      </div>
+      <div class="stack sub" data-source="vts">
+        <p class="hint">VTube Studio を起動し、設定の「Allow Plugin API access」を入れる</p>
+        <button id="vtsCalibrate">いまを正面にする</button>
+        <label><span>左右の向きの倍率 <output id="vtsGainV"></output></span><input id="vtsGain" type="range" min="0.5" max="3" step="0.1" value="1.5"></label>
+        <label class="row"><input id="vtsFlip" type="checkbox"> 左右を反転する</label>
+      </div>
+      <div class="stack sub" data-source="emulator">
+        <label class="row"><input id="talk" type="checkbox" checked> しゃべる</label>
+        <label><span>動きの大きさ <output id="amountV"></output></span><input id="amount" type="range" min="0" max="2" step="0.1" value="1"></label>
+      </div>
+      <div class="stack sub" data-source="slider" id="sliders"></div>
+
+      <label class="row"><input id="mic" type="checkbox"> 口をマイクの音量で動かす</label>
+    </div>
+  </section>
+
+  <section>
+    <h2>表示</h2>
+    <div class="stack">
+      <label><span>背景</span><select id="bg">
+        <option value="white" selected>白</option>
+        <option value="transparent">透明 (OBS のブラウザソース用)</option>
+        <option value="green">緑 (クロマキー用)</option>
+        <option value="blue">青 (クロマキー用)</option>
+      </select></label>
+      <button id="hideUi">操作欄を隠す (H で戻る)</button>
+      <label class="row"><input id="glasses" type="checkbox" checked> 眼鏡</label>
+      <label class="row"><input id="ponytail" type="checkbox" checked> おさげを揺らす</label>
+      <label class="sub"><span>揺れの強さ <output id="tailGainV"></output></span><input id="tailGain" type="range" min="0" max="4" step="0.1" value="2"></label>
+      <label><span>余白 <output id="marginV"></output></span><input id="margin" type="range" min="0" max="0.25" step="0.01" value="0.12"></label>
+      <p class="hint">傾けても頭の端が切れないように絵を縮める</p>
+    </div>
+  </section>
+
+  <details id="mouthBox">
+    <summary>口の調整</summary>
+    <div class="stack">
+      <label><span>開きの感度 <output id="mouthGainV"></output></span><input id="mouthGain" type="range" min="1" max="6" step="0.1" value="2.4"></label>
+      <p class="hint">jawOpen を何倍にするか。カメラで口が小さいときは上げる</p>
+      <label><span>閉じとみなす下限 <output id="mouthFloorV"></output></span><input id="mouthFloor" type="range" min="0" max="0.15" step="0.005" value="0.02"></label>
+      <p class="hint">口が閉じきらないときは上げる</p>
+      <label><span>追う速さ (Hz) <output id="mouthSpeedV"></output></span><input id="mouthSpeed" type="range" min="1" max="30" step="1" value="10"></label>
+      <p class="hint">大きいほど遅れが減り、震えが増える</p>
+      <label><span>すぼめの感度 <output id="shapeGainV"></output></span><input id="shapeGain" type="range" min="0.5" max="3" step="0.1" value="1.3"></label>
+    </div>
+  </details>
+
+  <details id="renderBox">
+    <summary>描画の詳しい設定</summary>
+    <div class="stack">
+      <label class="row"><input id="warp" type="checkbox" checked> メッシュで変形して混ぜる</label>
+      <p class="hint">切ると単純な重ね合わせ</p>
+      <label><span>色の混ぜ方の鋭さ <output id="blendSharpV"></output></span><input id="blendSharp" type="range" min="1" max="8" step="0.5" value="4"></label>
+      <p class="hint">1 で重みどおり。大きいほど近いキーの色が勝ち、線が二重に透けにくい</p>
+      <label><span>片方のキーにしか無い線の鋭さ <output id="inkSharpV"></output></span><input id="inkSharp" type="range" min="0" max="24" step="1" value="8"></label>
+      <p class="hint">0 で無効。大きいほど灰色の汚れが減るが、線が急に出入りする</p>
+      <label><span>線がキーどうしで合わない所の鋭さ <output id="occSharpV"></output></span><input id="occSharp" type="range" min="0" max="48" step="1" value="24"></label>
+      <p class="hint">密なメッシュを作るときに測った所。A+ 以降の束だけ効く。0 で無効</p>
+
+      <label class="row"><input id="fade" type="checkbox" checked> 線が合わない所はキーを時間で溶かして替える</label>
+      <p class="hint">切ると角度で一気に替わり、カメラの揺れで線がちらつく</p>
+      <div class="stack sub">
+        <label><span>溶かす時間 (秒) <output id="fadeTimeV"></output></span><input id="fadeTime" type="range" min="0" max="0.5" step="0.01" value="0.15"></label>
+        <label><span>替えるまでの遊び (重みの差) <output id="fadeHoldV"></output></span><input id="fadeHold" type="range" min="0" max="0.4" step="0.01" value="0.15"></label>
+        <p class="hint">大きいほど揺れで行き来しないが、替わるのが遅れる</p>
+      </div>
+
+      <label class="row"><input id="simplexHold" type="checkbox"> 向きの三角形を遊びを持たせて選ぶ</label>
+      <p class="hint">束を開くと自動で決まる。三角形ごとにメッシュが違う束 (A+ まで) では入れ、全キーで 1 つのメッシュの束 (A++) では切る。A++ で入れると動かしたときに形が遅れて跳ねる</p>
+      <label class="sub"><span>三角形を替えるまでの遊び (度) <output id="simplexHoldDegV"></output></span><input id="simplexHoldDeg" type="range" min="0" max="2" step="0.1" value="0.6"></label>
+
+      <label class="row" id="pitchApproxRow"><input id="pitchApprox" type="checkbox" checked> 上下の向きを近似する</label>
+      <p class="hint" id="pitchApproxHint">上下のキーが無い束だけ</p>
+      <label class="row"><input id="showMap" type="checkbox"> おさげの重みとメッシュの穴を色で出す</label>
+    </div>
+  </details>
+
+  <details id="paramsBox">
+    <summary>値 (AvatarParams)</summary>
+    <pre id="readout"></pre>
+  </details>
+
+  <button id="reset" title="このタブで変えた設定を消して開き直す">設定を既定に戻す</button>
+</aside>
+<script>
+  // 映らないときに理由をページに出す (モジュールの読み込みに失敗しても動くよう、普通の script にする)
+  (() => {
+    const say = (msg) => {
+      const s = document.getElementById("status");
+      if (s && !s.textContent) s.textContent = msg;
+    };
+    if (location.protocol === "file:") {
+      say("ファイルを直接開くと動かない。start.command (macOS) か start.bat (Windows) で開く");
+    }
+    addEventListener("error", (e) => say(`エラー: ${e.message || e.target?.src || e.type}`), true);
+    addEventListener("unhandledrejection", (e) => say(`エラー: ${e.reason?.message ?? e.reason}`));
+    setTimeout(() => {
+      if (!window.app?.renderer) say("ビューアが起動しない。ブラウザの開発者ツールのコンソールを見る (古い js が残っているなら強制再読み込み)");
+    }, 5000);
+  })();
+</script>
+<script type="module" src="js/main.js"></script>
+</body>
+</html>

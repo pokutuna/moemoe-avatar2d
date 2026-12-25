@@ -3,3 +3,5 @@ outputs/
 __pycache__/
 experiments/*/out/
 .env
+app/web/bundle*/
+app/dist/
