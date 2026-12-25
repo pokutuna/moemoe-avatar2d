@@ -27,6 +27,16 @@
   #video.off { opacity: 0; pointer-events: none; }
   #fps { position: absolute; left: 10px; bottom: 8px; font-size: 11px; color: #999; font-variant-numeric: tabular-nums; }
 
+  /* 透明を選んだとき、画面では市松で示す (OBS には透けて出る) */
+  #view.checker { background: repeating-conic-gradient(#ccc 0% 25%, #fff 0% 50%) 0 0 / 24px 24px; }
+  /* 配信向け: 絵だけを窓いっぱいに出し、ページの地は透かす */
+  html.stage-only { color-scheme: normal; background: transparent; }
+  body.stage-only { display: block; padding: 0; background: transparent; }
+  body.stage-only aside, body.stage-only #fps, body.stage-only #video { display: none; }
+  body.stage-only #stage { position: static; }
+  body.stage-only #view { width: min(100vw, 100vh); border-radius: 0; margin: 0 auto; }
+  body.stage-only #view.checker { background: transparent; }
+
   aside { width: 340px; flex: 0 0 340px; display: flex; flex-direction: column; gap: 10px; }
   header h1 { font-size: 15px; margin: 0 0 2px; }
   #info { color: var(--muted); font-size: 12px; }
@@ -152,6 +162,13 @@
   <section>
     <h2>表示</h2>
     <div class="stack">
+      <label><span>背景</span><select id="bg">
+        <option value="white" selected>白</option>
+        <option value="transparent">透明 (OBS のブラウザソース用)</option>
+        <option value="green">緑 (クロマキー用)</option>
+        <option value="blue">青 (クロマキー用)</option>
+      </select></label>
+      <button id="hideUi">操作欄を隠す (H で戻る)</button>
       <label class="row"><input id="glasses" type="checkbox" checked> 眼鏡</label>
       <label class="row"><input id="ponytail" type="checkbox" checked> おさげを揺らす</label>
       <label class="sub"><span>揺れの強さ <output id="tailGainV"></output></span><input id="tailGain" type="range" min="0" max="4" step="0.1" value="2"></label>

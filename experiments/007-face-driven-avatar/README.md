@@ -54,6 +54,30 @@ VTube Studio (PC 版) をトラッカーとして使い、公開 API ([仕様](h
 - 値の範囲と、左右の向きの倍率の既定値
 - OBS などのブラウザから `ws://localhost` につなげるか
 
+### 背景と配信向けの表示
+
+- 「表示」の「背景」で 白 / 透明 / 緑 / 青 を選ぶ。`?bg=transparent|green|blue|white` でも開ける
+- 「操作欄を隠す」か H キーで絵だけにする。`?ui=0` でも開ける
+- 例 (OBS のブラウザソース): `?ui=0&bg=transparent&input=vts`。OBS の中では設定が残らない想定なので URL で指定する
+- 白以外では、束の土台の白地をブラウザで切り抜く (`js/matte.js`)。束のファイルは変えない。白の描画は変わらない
+  - 切り抜きはキーごとに作り、土台と同じメッシュで変形して混ぜる。絵の端につながる白と、大きい白の穴を背景とする。初めて選んだときに 101 キーで約 1 秒かかる
+  - 白いままの画素を背景とするので、キャラの端に白い服や白髪がある絵ではうまく抜けないはず (未確認)
+  - 確認は手元のブラウザで行った。OBS では未確認
+
+### 人に渡す (配布 zip)
+
+```bash
+uv run --script experiments/007-face-driven-avatar/build/package.py
+```
+
+`out/dist/moemoe-avatar.zip` (約 64 MB) ができる。中身はビューア、束 1 つ (既定は A++。`--bundle` で替える)、`start.command` (macOS)、`start.bat` + `serve.ps1` (Windows)、`README.txt`。
+展開して起動スクリプトを開くと、`localhost:8124` だけで受けるサーバが立ってブラウザが開く。
+
+- macOS の `start.command` は、展開したものを手元で起動して確かめた (ポートを変えて)。ダウンロードした zip での Gatekeeper の挙動は未確認
+- Windows の起動は未確認
+- カメラの入力は MediaPipe を CDN から読むので、ネット接続が要る
+- 渡す前に、キャラの権利と、絵を作った動画生成モデルの利用条件 ([MiniMax H3](../../wiki/research/minimax-h3.md)) を確かめる
+
 ### 束を作る
 
 ```bash

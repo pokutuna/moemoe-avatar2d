@@ -96,6 +96,8 @@ uniform float roll; uniform vec2 neck;
 uniform float pitch; uniform vec2 headC; uniform vec2 headR;
 uniform float showMap;
 uniform float margin;
+// 背景を透かすとき 1。matte はキャラの内側を黒で描いた絵 (matte.js を下地と同じ形に寄せて混ぜたもの)
+uniform float transparent; uniform sampler2D matte;
 
 float tailMask(vec2 q) {
   vec2 t = q / size;
@@ -135,6 +137,14 @@ void main() {
   // 絵の外から引く所は白 (端の画素を引き伸ばさない)
   color = any(lessThan(q, vec2(0.0))) || any(greaterThan(q, vec2(size))) ? vec4(1.0)
         : texture(img, vec2(q.x / size, 1.0 - q.y / size));
+  if (transparent > 0.5) {
+    // 内側は不透明。外側と輪郭は、白の上の暗さを透明度にして、混ざった白を引く
+    bool off = any(lessThan(q, vec2(0.0))) || any(greaterThan(q, vec2(size)));
+    float inner = off ? 0.0 : 1.0 - texture(matte, vec2(q.x / size, 1.0 - q.y / size)).r;
+    float dark = clamp((1.0 - min(color.r, min(color.g, color.b)) - 0.03) / 0.97, 0.0, 1.0);
+    float al = max(inner, dark);
+    color = vec4(clamp((color.rgb - (1.0 - al)) / max(al, 1e-4), 0.0, 1.0), al);
+  }
   if (showMap > 0.5) color.rgb = mix(color.rgb, vec3(1.0, 0.0, 0.0), 0.5 * m * r);
 }`;
 
@@ -167,6 +177,10 @@ export class Renderer {
     this.prevFbo = gl.createFramebuffer();
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.prevFbo);
     gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, this.prevTarget, 0);
+    this.matteTarget = this.texture(size, size);
+    this.matteFbo = gl.createFramebuffer();
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.matteFbo);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, this.matteTarget, 0);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     this.vaos = new Map();
     this.keyTex = new Map();
@@ -229,6 +243,12 @@ export class Renderer {
     return t;
   }
 
+  /** キーの切り抜きのテクスチャ (透かすときだけ使う) */
+  matteTexture(key, t) {
+    t.matte ??= this.texture(0, 0, key.matteImg);
+    t.matteRect = t.baseRect;
+  }
+
   /** 単体ごとの頂点配列 (3 キー分の位置)。2 キーの単体は 3 つめに 1 つめを入れ、重み 0 で使う */
   vao(simplex) {
     if (this.vaos.has(simplex)) return this.vaos.get(simplex);
@@ -267,11 +287,12 @@ export class Renderer {
     return rec;
   }
 
-  /** layer: "base" | "glasses" */
+  /** layer: "base" | "glasses" | "matte" */
   bindKeys(prog, keys, w, cw, layer) {
     const gl = this.gl;
     for (let i = 0; i < 3; i++) {
       const t = w[i] > 0 && keys[i] ? this.keyTextures(keys[i]) : null;
+      if (t && layer === "matte") this.matteTexture(keys[i], t);
       gl.activeTexture(gl.TEXTURE0 + i);
       gl.bindTexture(gl.TEXTURE_2D, (t && t[layer]) || this.blank);
       gl.uniform1i(prog.U[`t${i}`], i);
@@ -314,7 +335,8 @@ export class Renderer {
    *   shapeWeights (メッシュの形の重み。単体の外へ延ばした負の値もありうる。無ければ weights),
    *   fadeWeights (線が合わない所の色の重み。colorfade.js。無ければ角度で尖らせる),
    *   prev: { simplex, weights, shapeWeights, colorWeights, fadeWeights, keys, a } (溶かしている前の単体。a はその濃さ),
-   *   margin (余白。画面の幅に対する左右それぞれの割合) }
+   *   margin (余白。画面の幅に対する左右それぞれの割合),
+   *   matte (背景を透かす。キーに matteImg があること) }
    */
   draw(f) {
     const gl = this.gl,
@@ -334,17 +356,17 @@ export class Renderer {
     });
     const cur = layer(f);
     const PV = f.prev && f.prev.a > 0 ? f.prev : null;
-    const base = (L) => {
+    const base = (L, name = "base") => {
       gl.disable(gl.BLEND);
       gl.clearColor(1, 1, 1, 1);
       gl.clear(gl.COLOR_BUFFER_BIT);
       gl.useProgram(this.fill.p);
-      this.bindKeys(this.fill, L.keys, L.w, L.cw, "base");
-      gl.uniform1f(this.fill.U.tint, f.showMap && f.warp ? 1 : 0); // メッシュの穴を見えるように
+      this.bindKeys(this.fill, L.keys, L.w, L.cw, name);
+      gl.uniform1f(this.fill.U.tint, f.showMap && f.warp && name === "base" ? 1 : 0); // メッシュの穴を見えるように
       this.quadDraw(this.fill);
       if (f.warp) {
         gl.useProgram(this.mesh.p);
-        this.bindKeys(this.mesh, L.keys, L.w, L.cw, "base");
+        this.bindKeys(this.mesh, L.keys, L.w, L.cw, name);
         this.meshDraw(L.simplex);
       }
     };
@@ -395,6 +417,31 @@ export class Renderer {
     }
     gl.disable(gl.BLEND);
 
+    // 透かすとき: 下地と同じ形と重みで、切り抜きをもう 1 枚に描く
+    if (f.matte) {
+      const matte = (L) => {
+        this.fw = L.fw;
+        base(L, "matte");
+      };
+      if (PV) {
+        gl.bindFramebuffer(gl.FRAMEBUFFER, this.prevFbo);
+        matte(layer(PV));
+      }
+      gl.bindFramebuffer(gl.FRAMEBUFFER, this.matteFbo);
+      matte(cur);
+      if (PV) {
+        gl.enable(gl.BLEND);
+        gl.useProgram(this.copy.p);
+        gl.activeTexture(gl.TEXTURE0);
+        gl.bindTexture(gl.TEXTURE_2D, this.prevTarget);
+        gl.uniform1i(this.copy.U.img, 0);
+        gl.uniform1f(this.copy.U.flipY, 1);
+        gl.uniform1f(this.copy.U.opacity, PV.a);
+        this.quadDraw(this.copy);
+        gl.disable(gl.BLEND);
+      }
+    }
+
     // 4. 仕上げ
     // おさげのマスクは変わったときだけ送る。重みは見えているキーだけで配り直す
     f.masks.forEach((m, i) => {
@@ -415,6 +462,10 @@ export class Renderer {
       gl.bindTexture(gl.TEXTURE_2D, f.masks[i] ? this.maskTex[i] : this.blank);
       gl.uniform1i(P.U[`m${i}`], 1 + i);
     }
+    gl.activeTexture(gl.TEXTURE4);
+    gl.bindTexture(gl.TEXTURE_2D, f.matte ? this.matteTarget : this.blank);
+    gl.uniform1i(P.U.matte, 4);
+    gl.uniform1f(P.U.transparent, f.matte ? 1 : 0);
     gl.uniform3f(P.U.w, mw[0] / ms, mw[1] / ms, mw[2] / ms);
     gl.uniform1f(P.U.size, S);
     const t = f.tail;

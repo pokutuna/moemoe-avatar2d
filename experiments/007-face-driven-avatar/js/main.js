@@ -10,6 +10,7 @@ import {
   VOWELS,
 } from "./sources.js";
 import { VtsSource } from "./vts.js";
+import { makeMatte } from "./matte.js";
 import { loadBundle, locate, projectTo, drawParts, rimsAt, ponytailAt, neckAt } from "./rig.js";
 import { Renderer } from "./renderer.js";
 import { Ponytail } from "./ponytail.js";
@@ -339,6 +340,7 @@ function frame(now) {
     showMap: $("showMap").checked,
     warp: $("warp").checked,
     margin: Number($("margin").value),
+    matte: app.matteReady && $("bg").value !== "white",
     inkSharp: Number($("inkSharp").value),
     occSharp: Number($("occSharp").value),
     fadeWeights,
@@ -360,10 +362,56 @@ function frame(now) {
   }
 }
 
+// ---- 背景と配信向けの表示 ----
+// 白以外を選んだら、キーごとの切り抜きを一度だけ作る (101 キーで 1〜2 秒)。できるまでは白のまま
+let matting = null;
+async function prepareMattes() {
+  const keys = app.bundle.keys;
+  // 画面の描き直しに順番を譲る。setTimeout は隠れたタブで 1 秒に遅くなるので使わない
+  const yieldNow = () =>
+    new Promise((r) => {
+      const c = new MessageChannel();
+      c.port1.onmessage = r;
+      c.port2.postMessage(0);
+    });
+  for (let i = 0; i < keys.length; i++) {
+    keys[i].matteImg = makeMatte(keys[i].baseImg);
+    if (i % 8 === 7) {
+      $("status").textContent = `背景を切り抜いている… ${i + 1}/${keys.length}`;
+      await yieldNow();
+    }
+  }
+  $("status").textContent = "";
+  app.matteReady = true;
+}
+const BG = { white: "#fff", transparent: "", green: "#00ff00", blue: "#0000ff" };
+async function setBackground() {
+  if ($("bg").value !== "white" && !app.matteReady) {
+    $("view").style.visibility = "hidden"; // 白い背景の絵を一瞬出さない
+    try {
+      await (matting ??= prepareMattes());
+    } finally {
+      $("view").style.visibility = "";
+    }
+  }
+  const name = $("bg").value;
+  $("view").style.background = BG[name] ?? "";
+  $("view").classList.toggle("checker", name === "transparent");
+}
+function showUi(on) {
+  document.body.classList.toggle("stage-only", !on);
+  document.documentElement.classList.toggle("stage-only", !on);
+}
+$("bg").addEventListener("change", setBackground);
+$("hideUi").addEventListener("click", () => showUi(false));
+addEventListener("keydown", (e) => {
+  if (e.key === "h" && !e.metaKey && !e.ctrlKey && !e.altKey) showUi(document.body.classList.contains("stage-only"));
+});
+
 async function main() {
   // 束の切り替え。ページを開き直す (表情・入力の設定は既定に戻る)
   const sel = $("bundle");
-  const cur = new URLSearchParams(location.search).get("bundle") ?? "../009-dense-flow/out/orbit-keys-yaw-shared6/bundle/manifest.json";
+  const cur = new URLSearchParams(location.search).get("bundle") ?? sel.options[0].value;
   if (![...sel.options].some((o) => o.value === cur)) sel.add(new Option(cur, cur));
   sel.value = cur;
   showBundleDesc();
@@ -461,7 +509,12 @@ async function main() {
   if (input && [...$("source").options].some((o) => o.value === input)) $("source").value = input;
   syncSourceUI();
   await setSource($("source").value);
+  // ?bg=transparent|green|blue|white、?ui=0 で操作欄を隠して開く (OBS のブラウザソース用)
+  const q = new URLSearchParams(location.search);
+  if (q.get("bg") in BG) $("bg").value = q.get("bg");
+  if (q.get("ui") === "0") showUi(false);
   requestAnimationFrame(frame);
+  await setBackground();
 }
 
 main();
