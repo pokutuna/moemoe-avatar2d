@@ -3,9 +3,10 @@ type: Finding
 title: 白地の線画アバターを後から透過する
 description: 束を作り直さず、キーごとの切り抜きをブラウザで作って土台と同じメッシュで変形すれば背景が抜ける。線画の白地が前提
 tags: [segmentation, rendering]
-timestamp: 2026-12-25T04:00:00+09:00
-resource: experiments/007-face-driven-avatar/js/matte.js
+timestamp: 2026-12-25T15:00:00+09:00
+resource: app/web/js/matte.js
 sources:
+  - app/web/js/matte.js
   - experiments/007-face-driven-avatar/js/matte.js
   - experiments/007-face-driven-avatar/js/renderer.js
 ---
@@ -21,6 +22,9 @@ sources:
 - 穴とみなす大きさを 300px にすると、おさげと首の付け根に白い点が残った。20px にした
 - 隠れたタブでは `setTimeout` が間引かれ、準備が 7 秒以上かかった。`MessageChannel` で譲ると約 1 秒になった
 - A++ の束の 12 の向き (yaw −43〜55、pitch ±20、roll ±15) を暗い地に重ねて、白い縁が無いことを確認した
+- 輪郭線が無い所 (おさげの下側) は塗りが直接白に接し、2px の削りで塗りが半透明の汚れた縁になり、混ざった淡い画素が不透明の点で残った。
+  淡く色味の薄い画素へ背景を 3px 広げ、色の濃い塗りは削らないようにした (`app/web/js/matte.js`。007 の方は直していない)
+- おさげと服の間の線に囲まれた淡い三角が 1 つ残る (緑地で小さく見える)
 - 限界 (未確認): キャラの端が白い絵では抜けないはず。そういうキャラは、束を作る段でマスクを持たせる
 
 ## 関連

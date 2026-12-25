@@ -5,6 +5,13 @@
 const WHITE = 240; // RGB がどれもこれ以上なら白
 const HOLE = 20; // 端につながらない白でも、これより大きければ背景 (おさげと首のすき間など)。下地は目と口を消した絵なので白い部分が無い
 const ERODE = 2;
+// 輪郭線が無い所 (おさげの下側など) では塗りが直接白に接する。塗りと白の混ざった淡い画素は背景に含め、
+// 色の濃い塗りは削らない。灰色 (線と白の混ざり) は削ったままにする
+const PALE = 215; // RGB がどれもこれ以上で
+const PALE_CHROMA = 27; // 色味がこれ以下なら、背景から PALE_STEPS 画素まで背景を広げる
+const PALE_STEPS = 3;
+const FILL_CHROMA = 45; // 色味がこれ以上で FILL_MAX_MIN より暗い画素は塗りとみなす
+const FILL_MAX_MIN = 190;
 
 export function makeMatte(img) {
   const w = img.width,
@@ -46,6 +53,21 @@ export function makeMatte(img) {
     if (edge || region.length >= HOLE) for (const i of region) inside[i] = 0;
   }
 
+  const min = (i) => Math.min(d[i * 4], d[i * 4 + 1], d[i * 4 + 2]);
+  const chroma = (i) => Math.max(d[i * 4], d[i * 4 + 1], d[i * 4 + 2]) - min(i);
+
+  // 背景を淡い画素へ広げる
+  for (let k = 0; k < PALE_STEPS; k++) {
+    const grow = [];
+    for (let i = 0; i < w * h; i++) {
+      if (!inside[i] || min(i) < PALE || chroma(i) > PALE_CHROMA) continue;
+      const x = i % w;
+      if ((x > 0 && !inside[i - 1]) || (x < w - 1 && !inside[i + 1]) || inside[i - w] === 0 || inside[i + w] === 0)
+        grow.push(i);
+    }
+    for (const i of grow) inside[i] = 0;
+  }
+
   // 内側に削る (絵の端は削らない)
   let cur = inside;
   for (let k = 0; k < ERODE; k++) {
@@ -61,6 +83,7 @@ export function makeMatte(img) {
       }
     cur = next;
   }
+  for (let i = 0; i < w * h; i++) if (inside[i] && chroma(i) >= FILL_CHROMA && min(i) < FILL_MAX_MIN) cur[i] = 1;
 
   for (let i = 0; i < w * h; i++) {
     const v = cur[i] ? 0 : 255;
