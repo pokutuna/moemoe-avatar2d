@@ -184,16 +184,23 @@ window.app = app; // デバッグ用
 
 const show = () => ({ eyes: true, mouth: true });
 
+let wanted = null; // 最後に選ばれた入力源。読み込み中に替えられたら、古いほうは捨てる
+let camera = null;
 async function setSource(name) {
+  wanted = name;
   $("status").textContent = "";
-  if (name === "camera" && !app.sources.camera) {
+  // VTube Studio が同じカメラを使えるように、離れたらカメラを放す
+  if (name !== "camera") camera?.stop();
+  if (name === "camera" && (!app.source || app.source !== camera)) {
     $("status").textContent = "カメラと顔のモデルを読み込み中…";
-    const cam = new CameraSource($("video"));
+    camera ??= new CameraSource($("video"));
     try {
-      await cam.start();
-      app.sources.camera = cam;
+      await camera.start();
+      if (wanted !== "camera") return camera.stop();
+      app.sources.camera = camera;
       $("status").textContent = "正面を向いて「いまを正面にする」を押す";
     } catch (e) {
+      if (wanted !== "camera") return;
       $("status").textContent = `カメラを使えない: ${e.message}`;
       $("source").value = app.source?.name ?? "emulator";
       remember("#source", $("source").value);

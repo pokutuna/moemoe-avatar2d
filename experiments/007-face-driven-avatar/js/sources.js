@@ -186,7 +186,28 @@ export class CameraSource {
     this.last = emptyFrame();
     this.last.confidence = 0;
   }
-  async start() {
+  // 顔のモデルは 1 回だけ読み、カメラは選ぶたびに開き直す。開いている途中の呼び直しは同じものを待つ
+  start() {
+    this.on = true;
+    return (this.starting ??= this.open().finally(() => (this.starting = null)));
+  }
+  stop() {
+    this.on = false;
+    this.stream?.getTracks().forEach((t) => t.stop());
+    this.stream = null;
+    this.video.srcObject = null;
+  }
+  async open() {
+    if (!this.lm) await this.load();
+    if (!this.on || this.stream) return;
+    const stream = await navigator.mediaDevices.getUserMedia({
+      video: { width: 640, height: 480 },
+    });
+    if (!this.on) return stream.getTracks().forEach((t) => t.stop());
+    this.stream = this.video.srcObject = stream;
+    await this.video.play();
+  }
+  async load() {
     const base = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.21";
     const { FaceLandmarker, FilesetResolver } = await import(
       `${base}/vision_bundle.mjs`
@@ -203,12 +224,6 @@ export class CameraSource {
       outputFaceBlendshapes: true,
       outputFacialTransformationMatrixes: true,
     });
-    const stream = await navigator.mediaDevices.getUserMedia({
-      video: { width: 640, height: 480 },
-    });
-    this.video.srcObject = stream;
-    await this.video.play();
-    this.stop = () => stream.getTracks().forEach((t) => t.stop());
   }
   read(now) {
     if (!this.lm || this.video.readyState < 2) return this.last;

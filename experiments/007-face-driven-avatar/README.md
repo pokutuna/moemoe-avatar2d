@@ -41,6 +41,7 @@ VTube Studio (PC 版) をトラッカーとして使い、公開 API ([仕様](h
 3. VTube Studio に出る確認で `moemoe-avatar2d` を許可する (最初の 1 回。トークンは localStorage に残る)
 4. 正面を向いて「いまを正面にする」を押す
 
+- カメラと VTS は入力のボタンでいつでも切り替えられる。カメラから離れるとカメラを放すので、VTube Studio が同じカメラを使える
 - `?input=vts` で VTS を選んだ状態で開く (OBS のブラウザソース用)。ポートを変えているときは `?vtsPort=<番号>`
 - 使う値は FaceAngleX/Y/Z、EyeOpenLeft/Right、EyeLeftX/Y、EyeRightX/Y、MouthOpen。約 30 回/秒で聞く。口のすぼめは使わない
 - 左右の向きは FaceAngleX を 1.5 倍する (「左右の向きの倍率」)
